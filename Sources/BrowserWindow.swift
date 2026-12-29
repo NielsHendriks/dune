@@ -25,6 +25,8 @@ final class BrowserWindow: NSWindowController {
     private var sidebarWidth: NSLayoutConstraint!
     private let pageBox = NSView()
     private let findBar = NSStackView()
+    private let controlBar = NSStackView()
+    private let controlLabel = NSTextField(labelWithString: "")
     private let findField = NSSearchField()
     private let findResult = NSTextField(labelWithString: "")
     private let claudeBox = NSStackView()
@@ -171,7 +173,18 @@ final class BrowserWindow: NSWindowController {
         findBar.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
         findBar.isHidden = true
 
-        let right = NSStackView(views: [findBar, pageBox])
+        let dot = ColorView(Look.accent, radius: 4)
+        dot.widthAnchor.constraint(equalToConstant: 8).isActive = true
+        dot.heightAnchor.constraint(equalToConstant: 8).isActive = true
+        controlLabel.textColor = Look.text
+        controlLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        let stop = NSButton(title: "Stop", target: self, action: #selector(stopControl(_:)))
+        for view in [dot, controlLabel, stop] as [NSView] { controlBar.addArrangedSubview(view) }
+        controlBar.orientation = .horizontal
+        controlBar.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 8, right: 0)
+        controlBar.isHidden = true
+
+        let right = NSStackView(views: [controlBar, findBar, pageBox])
         right.orientation = .vertical
         right.alignment = .leading
         right.spacing = 0
@@ -564,6 +577,17 @@ final class BrowserWindow: NSWindowController {
         } else {
             window?.makeFirstResponder(active?.webView)
         }
+    }
+
+    /// Balk boven de pagina zolang Claude bezig is; nil verbergt hem.
+    func showControl(_ text: String?) {
+        controlBar.isHidden = text == nil
+        if let text { controlLabel.stringValue = text }
+    }
+
+    @objc func stopControl(_ sender: Any?) {
+        ClaudeControl.shared.disable()
+        showStatus("Claude is gestopt")
     }
 
     private func claudeTab() -> Tab {

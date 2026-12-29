@@ -7,6 +7,8 @@ enum DuneApp {
     @MainActor static let delegate = AppDelegate()
 
     @MainActor static func main() {
+        if CommandLine.arguments.contains("--mcp") { MCPServer.runBridge(socketPath: ClaudeControl.socketPath) }
+        signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         app.delegate = delegate
@@ -21,11 +23,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isQuitting = false
     private let bookmarkMenu = NSMenu(title: "Bladwijzers")
     private let historyMenu = NSMenu(title: "Geschiedenis")
+    private let claudeMenu = NSMenu(title: "Claude")
     private let engineMenu = NSMenu(title: "Zoekmachine")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenus()
         ExtensionManager.shared.app = self
+        ClaudeControl.shared.app = self
+        ClaudeControl.shared.start()
         Downloads.shared.onStatus = { [weak self] text in (self?.currentWindow ?? self?.windows.last)?.showStatus(text) }
         AdBlocker.shared.onChange = { [weak self] in self?.windows.forEach { $0.blockingChanged() } }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -60,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         isQuitting = true
+        ClaudeControl.shared.shutDown()
         saveSession(normalWindow)
     }
 
@@ -136,6 +142,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windows.forEach { $0.tilesChanged() }
     }
 
+    @objc func toggleControl(_ sender: Any?) {
+        if ClaudeControl.shared.isEnabled { ClaudeControl.shared.disable() } else { ClaudeControl.shared.enable() }
+    }
+
+    @objc func connectClaudeApp(_ sender: Any?) { ClaudeControl.shared.connectClaudeApp() }
+
+    @objc func forgetClaudeSites(_ sender: Any?) {
+        ClaudeControl.shared.forgetSites()
+        currentWindow?.showStatus("Claude moet weer per site vragen")
+    }
+
     @objc func toggleAdBlocker(_ sender: Any?) { AdBlocker.shared.isEnabled.toggle() }
 
     @objc func updateAdBlocker(_ sender: Any?) {
@@ -186,6 +203,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenu = NSMenu(title: "Dune")
         add(appMenu, "Over Dune", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         appMenu.addItem(.separator())
+        add(claudeMenu, "Claude mag Dune bedienen", #selector(toggleControl(_:)), target: self)
+        add(claudeMenu, "Voeg Dune toe aan de Claude-app…", #selector(connectClaudeApp(_:)), target: self)
+        add(claudeMenu, "Trek toegang tot alle sites in", #selector(forgetClaudeSites(_:)), target: self)
+        submenu(appMenu, claudeMenu)
         submenu(appMenu, engineMenu)
         add(appMenu, "Adblocker", #selector(toggleAdBlocker(_:)), target: self)
         add(appMenu, "Werk adblocker bij", #selector(updateAdBlocker(_:)), target: self)
@@ -279,6 +300,8 @@ extension AppDelegate: NSMenuItemValidation {
         switch item.action {
         case #selector(toggleTiles(_:)): item.state = Store.shared.pinsAsTiles ? .on : .off
         case #selector(toggleAdBlocker(_:)): item.state = AdBlocker.shared.isEnabled ? .on : .off
+        case #selector(toggleControl(_:)): item.state = ClaudeControl.shared.isEnabled ? .on : .off
+        case #selector(forgetClaudeSites(_:)): return ClaudeControl.shared.hasSites
         case #selector(reopenTab(_:)): return !closedURLs.isEmpty
         default: break
         }

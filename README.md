@@ -19,12 +19,22 @@ Dit bouwt de app, zet hem in Programma's en opent hem. De eerste keer kan macOS 
 | Adblocker | `Sources/AdBlocker.swift`, `Sources/FilterList.swift` |
 | Extensies uit Chrome en Safari | `Sources/Extensions.swift`, `Sources/ExtensionList.swift` |
 | Claude als zijpaneel | `Sources/ClaudePanel.swift` |
+| Bediening door Claude (MCP) | `Sources/ClaudeControl.swift`, `Sources/ControlPolicy.swift`, `Sources/MCP.swift`, `Sources/LocalSocket.swift` |
 | Vandaag als startpagina | `Sources/Today.swift` |
 | Menu's en start | `Sources/App.swift` |
 
 Vandaag komt van de app Vandaag op dezelfde Mac (`127.0.0.1:47811`). Er staat geen token in deze code.
 
 De adblocker haalt EasyList, EasyPrivacy en EasyDutch op bij de makers en ververst ze na vier dagen.
+
+## Claude laten bedienen
+
+1. Kies Dune > Claude > Claude mag Dune bedienen.
+2. Kies Dune > Claude > Voeg Dune toe aan de Claude-app.
+3. Sluit de Claude-app af met ⌘Q en open hem opnieuw.
+
+De Claude-app start `Dune --mcp`. Dat hulpproces geeft opdrachten door via een besloten bestand (`claude.sock`), niet via een netwerkpoort.
+Dune vraagt toestemming per site en een akkoord bij knoppen die het herkent als kopen, versturen of verwijderen. Die herkenning werkt op naam en is niet waterdicht.
 
 ## Test
 

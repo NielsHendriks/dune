@@ -5,6 +5,9 @@ import WebKit
 
 @MainActor
 final class Tab: NSObject {
+    private static var count = 0
+    /// Vast nummer waarmee Claude een tabblad aanwijst.
+    let number: Int
     unowned let window: BrowserWindow
     let isPrivate: Bool
     /// Het Claude-paneel gebruikt dezelfde code als een tabblad, maar staat niet in de lijst.
@@ -24,6 +27,8 @@ final class Tab: NSObject {
 
     init(window: BrowserWindow, url: URL?, title: String = "", isPanel: Bool = false) {
         self.window = window
+        Self.count += 1
+        number = Self.count
         isPrivate = window.isPrivate
         self.isPanel = isPanel
         savedURL = url
