@@ -10,12 +10,20 @@ jobs:
           xcrun swiftc -parse-as-library Sources/Logic.swift Sources/FilterList.swift Sources/Safety.swift Sources/Bookmarks.swift Sources/Suggest.swift Tests/*.swift -o /tmp/test
           /tmp/test | tee /tmp/uitslag && grep -q "alles goed" /tmp/uitslag
       - run: bash bouw.sh --alleen-bouwen || { cat build/bouwlog.txt; exit 1; }
-      - run: |
-          build/Dune.app/Contents/MacOS/Dune & pid=$!
-          sleep 20
-          kill -0 $pid
-          screencapture -x build/scherm.png || true
-          kill $pid
+      - name: Tabbladen komen terug na een crash
+        run: |
+          foto() { screencapture -x "build/$1.png" || true; if [ "${{ github.ref_name }}" != main ]; then sips -s format jpeg -s formatOptions 45 -Z 1300 "build/$1.png" --out /tmp/$1.jpg >/dev/null && echo "FOTO $1 $(base64 -i /tmp/$1.jpg | tr -d '\n')"; fi; }
+          sessie="$HOME/Library/Application Support/Dune/sessie.json"
+          open -a "$PWD/build/Dune.app" https://example.com/ && sleep 12
+          open -a "$PWD/build/Dune.app" https://www.wikipedia.org/ && sleep 12
+          foto een
+          pkill -9 -x Dune; sleep 2
+          cat "$sessie"; grep -q example.com "$sessie"; grep -q wikipedia "$sessie"
+          open -a "$PWD/build/Dune.app" https://www.nu.nl/ && sleep 15
+          foto twee
+          grep -q example.com "$sessie"; grep -q nu.nl "$sessie"
+          pkill -x Dune; sleep 2; ! pgrep -x Dune
+          ls ~/Library/Logs/DiagnosticReports | grep -i dune && exit 1 || true
       - name: Bijwerken vervangt de app en ruimt de oude op
         run: |
           mkdir -p /tmp/plek && cp -R build/Dune.app /tmp/plek/Dune.app && touch /tmp/plek/Dune.app/oud

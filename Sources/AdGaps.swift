@@ -53,7 +53,7 @@ enum AdGaps {
         return /[\p{L}\p{N}]/u.test(text.replace(label, '')) || picture(e) || drawn(e);
       };
       // Een leeg vak naast de advertentie kan nog gevuld worden, bijvoorbeeld met artikelen die pas bij scrollen laden.
-      const alone = (p, child) => [...p.children].every((c) => c === child || hidden.has(c) || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|LINK|META|BR|HR)$/.test(c.tagName) || isAd(c));
+      const alone = (p, child) => [...p.children].every((c) => c === child || hidden.has(c) || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|LINK|META|BR|HR)$/.test(c.tagName) || isAd(c) || !!c.textContent.trim() && !filled(c));
       const keep = (e) => !e || e === document.body || e === document.documentElement || e.matches('main,article,header,footer,nav,form,table,tbody,tr,ul,ol,dialog,[role=main],[role=dialog]') || /-/.test(e.tagName) && !isAd(e);
       const hide = (e) => {
         hidden.set(e, [e.style.getPropertyValue('display'), e.style.getPropertyPriority('display')]);
