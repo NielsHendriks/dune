@@ -191,9 +191,15 @@ final class ExtensionManager: NSObject {
         let permissions = webExtension.requestedPermissions.map { $0.rawValue }.sorted()
         let everywhere = sites.contains { $0 == "<all_urls>" || $0.hasPrefix("*://*/") || $0.hasPrefix("https://*/") }
 
-        var text = everywhere ? "De extensie kan alles lezen en aanpassen op elke site die je bezoekt."
-            : sites.isEmpty ? "De extensie vraagt geen toegang tot sites."
-            : "De extensie krijgt toegang tot: " + sites.prefix(6).joined(separator: ", ") + (sites.count > 6 ? " en \(sites.count - 6) andere." : ".")
+        var text: String
+        if everywhere {
+            text = "De extensie kan alles lezen en aanpassen op elke site die je bezoekt."
+        } else if sites.isEmpty {
+            text = "De extensie vraagt geen toegang tot sites."
+        } else {
+            text = "De extensie krijgt toegang tot: " + sites.prefix(6).joined(separator: ", ")
+            text += sites.count > 6 ? " en \(sites.count - 6) andere." : "."
+        }
         if !permissions.isEmpty { text += "\n\nRechten: " + permissions.joined(separator: ", ") + "." }
 
         let alert = NSAlert()

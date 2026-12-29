@@ -163,16 +163,25 @@ enum Favicon {
             if rel.contains("mask-icon") { return -1 } // Eénkleurig silhouet, geen echt icoon.
             guard rel.contains("icon") else { return -1 }
             if link.type.contains("svg") || href.hasSuffix(".svg") || href.hasPrefix("data:image/svg") { return 900 }
-            let size = link.sizes.lowercased().split(separator: " ")
-                .compactMap { Int($0.split(separator: "x").first ?? "") }.max() ?? 0
+            var size = 0
+            for part in link.sizes.lowercased().split(separator: " ") {
+                guard let first = part.split(separator: "x").first, let number = Int(first) else { continue }
+                size = max(size, number)
+            }
             if size >= 32 { return 800 - min(abs(size - 64), 400) } // Rond de 64 pixels is het scherpst.
             if rel.contains("apple-touch-icon") { return 500 }
             return size == 0 ? 300 : 100 + size
         }
         var urls: [URL] = []
-        let ranked = links.enumerated().map { (index: $0.offset, score: score($0.element), href: $0.element.href) }
-            .filter { $0.score >= 0 }
-            .sorted { $0.score != $1.score ? $0.score > $1.score : $0.index < $1.index }
+        var ranked: [(index: Int, score: Int, href: String)] = []
+        for (index, link) in links.enumerated() {
+            let points: Int = score(link)
+            if points >= 0 { ranked.append((index: index, score: points, href: link.href)) }
+        }
+        ranked.sort { a, b in
+            if a.score != b.score { return a.score > b.score }
+            return a.index < b.index
+        }
         for item in ranked {
             if let url = URL(string: item.href, relativeTo: page)?.absoluteURL, !urls.contains(url) { urls.append(url) }
         }
@@ -214,7 +223,11 @@ enum ExtensionPackage {
     /// Een .crx is een zip met een handtekening ervoor. Geeft alleen het zipgedeelte, of nil als het geen zip is.
     static func zip(from data: Data) -> Data? {
         let b = [UInt8](data)
-        func number(_ i: Int) -> Int { Int(b[i]) | Int(b[i + 1]) << 8 | Int(b[i + 2]) << 16 | Int(b[i + 3]) << 24 }
+        func number(_ i: Int) -> Int {
+            var value: Int = 0
+            for k in [3, 2, 1, 0] { value = value * 256 + Int(b[i + k]) }
+            return value
+        }
         func isZip(_ i: Int) -> Bool { b.count > i + 4 && b[i] == 0x50 && b[i + 1] == 0x4B && b[i + 2] == 3 && b[i + 3] == 4 }
         if isZip(0) { return data }
         guard b.count > 16, Array(b[0..<4]) == Array("Cr24".utf8) else { return nil }
