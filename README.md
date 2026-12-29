@@ -21,6 +21,7 @@ Dit bouwt de app, zet hem in Programma's en opent hem. De eerste keer kan macOS 
 | Claude als zijpaneel | `Sources/ClaudePanel.swift` |
 | Bediening door Claude (MCP) | `Sources/ClaudeControl.swift`, `Sources/ControlPolicy.swift`, `Sources/MCP.swift`, `Sources/LocalSocket.swift` |
 | Apple Wachtwoorden | `Sources/Passwords.swift` |
+| Webinspecteur | `Sources/Inspector.swift` |
 | Vandaag als startpagina | `Sources/Today.swift` |
 | Menu's en start | `Sources/App.swift` |
 

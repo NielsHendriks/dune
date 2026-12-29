@@ -267,6 +267,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(view, "Ware grootte", #selector(BrowserWindow.zoomResetPage(_:)), "0")
         view.addItem(.separator())
         add(view, "Mobiele weergave", #selector(BrowserWindow.toggleMobile(_:)), "m", [.command, .shift])
+        view.addItem(.separator())
+        add(view, "Toon webinspecteur", #selector(BrowserWindow.toggleInspector(_:)), "i", [.command, .option])
+        add(view, "Toon JavaScript-console", #selector(BrowserWindow.showConsole(_:)), "c", [.command, .option])
+        view.addItem(.separator())
         add(view, "Volledig scherm", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
         submenu(main, view)
 

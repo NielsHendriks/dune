@@ -312,11 +312,10 @@ final class BrowserWindow: NSWindowController {
         guard tabs.contains(where: { $0 === tab }) else { return }
         let previous = active
         let view = tab.open()
-        if previous !== tab || view.superview !== pageBox {
+        if previous !== tab || tab.host.superview !== pageBox {
             active = tab
-            if let old = previous?.webView, old !== view { old.removeFromSuperview() }
-            pageBox.addSubview(view)
-            layoutPage()
+            if let previous, previous !== tab { previous.host.removeFromSuperview() }
+            place(tab.host, in: pageBox)
             hideFindBar()
             window?.makeFirstResponder(view)
             extensions?.didActivateTab(tab, previousActiveTab: previous)
@@ -326,16 +325,10 @@ final class BrowserWindow: NSWindowController {
         refreshBar()
     }
 
-    private func layoutPage() {
-        guard let active, let view = active.webView else { return }
-        let bounds = pageBox.bounds
-        if active.isMobile {
-            view.frame = NSRect(x: ((bounds.width - 390) / 2).rounded(), y: 0, width: 390, height: bounds.height)
-            view.autoresizingMask = [.height, .minXMargin, .maxXMargin]
-        } else {
-            view.frame = bounds
-            view.autoresizingMask = [.width, .height]
-        }
+    private func place(_ host: NSView, in box: NSView) {
+        host.frame = box.bounds
+        host.autoresizingMask = [.width, .height]
+        box.addSubview(host)
     }
 
     func close(_ tab: Tab) {
@@ -519,7 +512,16 @@ final class BrowserWindow: NSWindowController {
 
     @objc func toggleMobile(_ sender: Any?) {
         active?.toggleMobile()
-        layoutPage()
+    }
+
+    @objc func toggleInspector(_ sender: Any?) {
+        guard let view = active?.webView else { return }
+        if !Inspector.toggle(view) { showStatus("Klik met rechts en kies Inspecteer element") }
+    }
+
+    @objc func showConsole(_ sender: Any?) {
+        guard let view = active?.webView else { return }
+        if !Inspector.showConsole(view) { showStatus("Klik met rechts en kies Inspecteer element") }
     }
 
     @objc func printPageNow(_ sender: Any?) {
@@ -596,12 +598,9 @@ final class BrowserWindow: NSWindowController {
         claudeButton.contentTintColor = show ? Look.accent : Look.soft
         if !isPrivate { Store.shared.showsClaude = show }
         if show {
-            let view = claudeTab().open()
-            if view.superview !== claudePage {
-                view.frame = claudePage.bounds
-                view.autoresizingMask = [.width, .height]
-                claudePage.addSubview(view)
-            }
+            let tab = claudeTab()
+            let view = tab.open()
+            if tab.host.superview !== claudePage { place(tab.host, in: claudePage) }
             window?.makeFirstResponder(view)
         } else {
             window?.makeFirstResponder(active?.webView)
@@ -701,6 +700,9 @@ extension BrowserWindow: NSMenuItemValidation {
         case #selector(toggleMobile(_:)):
             item.state = active?.isMobile == true ? .on : .off
             return true
+        case #selector(toggleInspector(_:)):
+            item.title = active?.webView.map(Inspector.isOpen) == true ? "Sluit webinspecteur" : "Toon webinspecteur"
+            return active?.webView != nil
         case #selector(toggleSidebar(_:)):
             item.title = sidebarWidth.constant == 0 ? "Toon tabs" : "Verberg tabs"
             return true

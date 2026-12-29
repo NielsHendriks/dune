@@ -14,6 +14,8 @@ final class Tab: NSObject {
     let isPanel: Bool
     var isPinned = false
     private(set) var webView: WKWebView?
+    /// Eigen vak per tabblad. WebKit zet hier ook de webinspecteur in, die zo met het tabblad meegaat.
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
     private(set) var icon: NSImage?
 
     private var savedURL: URL?
@@ -106,13 +108,17 @@ final class Tab: NSObject {
     }
 
     private func attach(_ configuration: WKWebViewConfiguration) -> WKWebView {
-        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700), configuration: configuration)
+        Inspector.allow(in: configuration)
+        let view = WKWebView(frame: host.bounds, configuration: configuration)
+        view.autoresizingMask = [.width, .height]
+        host.addSubview(view)
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = true
         view.allowsMagnification = true
         view.isInspectable = true
         webView = view
+        if isMobile { layoutWidth() }
         updateBlocking(for: savedURL?.host)
 
         Publishers.MergeMany([
@@ -138,11 +144,13 @@ final class Tab: NSObject {
         if keep { savedURL = pageURL; savedTitle = title }
         watchers.removeAll()
         guard let view = webView else { return }
+        Inspector.close(view)
         view.stopLoading()
         view.navigationDelegate = nil
         view.uiDelegate = nil
         if !isExtensionPage { view.configuration.userContentController.removeAllScriptMessageHandlers() }
         view.removeFromSuperview()
+        host.removeFromSuperview()
         webView = nil
         blocksAds = nil
         appliedLists = []
@@ -237,9 +245,23 @@ final class Tab: NSObject {
         }
     }
 
+    private func layoutWidth() {
+        guard let webView else { return }
+        let bounds = host.bounds
+        if isMobile {
+            webView.frame = NSRect(x: ((bounds.width - 390) / 2).rounded(), y: 0, width: 390, height: bounds.height)
+            webView.autoresizingMask = [.height, .minXMargin, .maxXMargin]
+        } else {
+            webView.frame = bounds
+            webView.autoresizingMask = [.width, .height]
+        }
+    }
+
     /// Toont de site op telefoonbreedte en meldt zich als iPhone.
     func toggleMobile() {
         isMobile.toggle()
+        if let webView { Inspector.close(webView) } // Die bepaalt anders zelf de breedte.
+        layoutWidth()
         webView?.customUserAgent = isMobile
             ? "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1"
             : nil
