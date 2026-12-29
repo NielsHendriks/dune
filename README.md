@@ -16,7 +16,7 @@ Dit bouwt de app, zet hem in Programma's en opent hem. De eerste keer kan macOS 
 | Verticale tabs en tegels | `Sources/Sidebar.swift` |
 | Tabblad en navigatie | `Sources/Tab.swift` |
 | Favicons | `Sources/Icons.swift` |
-| Adblocker | `Sources/AdBlocker.swift`, `Sources/FilterList.swift` |
+| Adblocker | `Sources/AdBlocker.swift`, `Sources/FilterList.swift`, `Sources/AdGaps.swift` |
 | Extensies uit Chrome en Safari | `Sources/Extensions.swift`, `Sources/ExtensionList.swift` |
 | Claude als zijpaneel | `Sources/ClaudePanel.swift` |
 | Bediening door Claude (MCP) | `Sources/ClaudeControl.swift`, `Sources/ControlPolicy.swift`, `Sources/MCP.swift`, `Sources/LocalSocket.swift` |

@@ -23,6 +23,8 @@ final class Tab: NSObject {
     private var isExtensionPage = false
     private var watchers: Set<AnyCancellable> = []
     private var blocksAds: Bool?
+    private var appliedLists: [WKContentRuleList] = []
+    var isBlocking: Bool { blocksAds ?? false }
     private(set) var isMobile = false
     private(set) var hasLogin = false
 
@@ -78,6 +80,10 @@ final class Tab: NSObject {
         let controller = WKUserContentController()
         controller.addUserScript(WKUserScript(source: Passwords.watch, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         controller.add(LoginWatcher(tab: self), contentWorld: .defaultClient, name: "duneLogin")
+        if !isPanel {
+            controller.addUserScript(WKUserScript(source: AdGaps.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+            controller.addScriptMessageHandler(AdGapHandler(tab: self), contentWorld: .defaultClient, name: "duneAds")
+        }
         if !isPrivate {
             controller.addUserScript(Today.script)
             controller.addScriptMessageHandler(Today.shared, contentWorld: .page, name: "dune")
@@ -139,6 +145,7 @@ final class Tab: NSObject {
         view.removeFromSuperview()
         webView = nil
         blocksAds = nil
+        appliedLists = []
         showsOwnPage = false
         failedURL = nil
     }
@@ -155,8 +162,10 @@ final class Tab: NSObject {
         guard blocksAds != wanted else { return }
         blocksAds = wanted
         let controller = webView.configuration.userContentController
-        controller.removeAllContentRuleLists()
-        if wanted { AdBlocker.shared.lists.forEach { controller.add($0) } }
+        // Alleen onze eigen lijsten weghalen: extensies kunnen hier ook regels hebben staan.
+        appliedLists.forEach { controller.remove($0) }
+        appliedLists = wanted ? AdBlocker.shared.lists : []
+        appliedLists.forEach { controller.add($0) }
     }
 
     func blockingChanged() {
