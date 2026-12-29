@@ -16,6 +16,17 @@ jobs:
           kill -0 $pid
           screencapture -x build/scherm.png || true
           kill $pid
+      - name: Bijwerken vervangt de app en ruimt de oude op
+        run: |
+          mkdir -p /tmp/plek && cp -R build/Dune.app /tmp/plek/Dune.app && touch /tmp/plek/Dune.app/oud
+          sleep 3 & DUNE_TEST=1 bash vervang.sh $! "$PWD/build/Dune.app" /tmp/plek/Dune.app /tmp/fout
+          test -d /tmp/plek/Dune.app && test ! -e /tmp/plek/Dune.app/oud && test ! -e /tmp/plek/Dune.app.oud && test ! -e /tmp/fout
+          codesign --verify --strict /tmp/plek/Dune.app
+          /usr/libexec/PlistBuddy -c "Print :DuneCommit" /tmp/plek/Dune.app/Contents/Info.plist
+      - name: Installeren zet de broncode op zijn vaste plek
+        run: |
+          bash bouw.sh && sleep 8 && pgrep -x Dune
+          git -C "$HOME/Library/Application Support/Dune/Bron" log -1 --format=%s
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: dune, path: build }

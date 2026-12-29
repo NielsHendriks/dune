@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ClaudeControl.shared.app = self
         ClaudeControl.shared.start()
         Downloads.shared.onStatus = { [weak self] text in (self?.currentWindow ?? self?.windows.last)?.showStatus(text) }
+        Updater.shared.onStatus = Downloads.shared.onStatus
+        Updater.shared.openPage = { [weak self] url in (self?.normalWindow ?? self?.openWindow(empty: true))?.addTab(url, select: true) }
         AdBlocker.shared.onChange = { [weak self] in self?.windows.forEach { $0.blockingChanged() } }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let special = !event.modifierFlags.intersection([.command, .control, .option]).isEmpty
@@ -41,6 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if windows.isEmpty { restore() }
         NSApp.activate(ignoringOtherApps: true)
+        Updater.shared.reportLastFailure()
+        Task { await Updater.shared.checkQuietly() }
         Task { await AdBlocker.shared.start() }
         Task {
             await ExtensionManager.shared.loadAll()
@@ -51,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 await ExtensionManager.shared.updateAll()
                 await AdBlocker.shared.refreshIfNeeded()
+                await Updater.shared.checkQuietly()
             }
         }
     }
@@ -186,6 +191,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc func updateDune(_ sender: Any?) { Task { await Updater.shared.update() } }
+
     @objc func updateExtensions(_ sender: Any?) {
         currentWindow?.showStatus("Extensies controleren…")
         Task {
@@ -233,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let appMenu = NSMenu(title: "Dune")
         add(appMenu, "Over Dune", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        add(appMenu, "Werk Dune bij…", #selector(updateDune(_:)), target: self)
         appMenu.addItem(.separator())
         add(claudeMenu, "Claude mag Dune bedienen", #selector(toggleControl(_:)), target: self)
         add(claudeMenu, "Voeg Dune toe aan de Claude-app…", #selector(connectClaudeApp(_:)), target: self)
