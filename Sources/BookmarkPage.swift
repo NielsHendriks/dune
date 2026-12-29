@@ -26,7 +26,7 @@ dialog{border:1px solid var(--line);border-radius:12px;background:var(--page);co
 </style>
 <aside id="folders" aria-label="Mappen"></aside>
 <section><div class="bar"><input id="q" type="search" placeholder="Zoek in bladwijzers" aria-label="Zoek in bladwijzers"><button id="add">Voeg toe</button><button id="imp">Importeer</button><button id="exp">Exporteer</button></div>
-<div class="head"><h1 id="title"></h1><button id="sort">Sorteer op naam</button><button id="ren">Hernoem</button><button id="del">Verwijder map</button></div>
+<div class="head"><h1 id="title"></h1><button id="sort">Sorteer op naam</button><button id="ren">Hernoem</button><button id="del">Verwijder map</button><button id="all">Verwijder alles</button></div>
 <div id="list" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Bladwijzers"></div><div id="toast" role="status"><span></span><button>Ongedaan maken</button></div></section>
 <dialog id="dlg"></dialog>
 <script>
@@ -69,7 +69,7 @@ function draw() {
   shown = data.pages.filter((p) => words.length ? words.every((w) => norm(p.title + ' ' + p.url + ' ' + p.folder).includes(w)) : folder === ALL || p.folder === folder);
   const urls = new Set(shown.map((p) => p.url)); for (const u of picked) if (!urls.has(u)) picked.delete(u);
   $('title').textContent = words.length ? (shown.length === 1 ? '1 resultaat' : shown.length + ' resultaten') : folder === ALL ? 'Alle bladwijzers' : folder ? nameOf(folder) : 'Zonder map';
-  const real = !words.length && folder !== ALL; $('sort').hidden = !real || shown.length < 2; $('ren').hidden = $('del').hidden = !real || !folder;
+  const real = !words.length && folder !== ALL; $('sort').hidden = !real || shown.length < 2; $('ren').hidden = $('del').hidden = !real || !folder; $('all').hidden = words.length || folder !== ALL || !(data.pages.length || data.folders.length);
   drawList(!!words.length);
 }
 function drawList(searching) {
@@ -128,6 +128,7 @@ const renameFolder = (path) => dialog('Map hernoemen', [{ name: 'name', label: '
 $('add').onclick = () => dialog('Bladwijzer toevoegen', [{ name: 'url', label: 'Adres' }, { name: 'title', label: 'Naam' }, { name: 'folder', label: 'Map', value: here(), options: folderOptions() }], 'Voeg toe', (v) => change({ kind: 'add', ...v }, 'Toegevoegd'));
 $('ren').onclick = () => renameFolder(folder);
 $('del').onclick = () => { const n = data.pages.filter((p) => p.folder === folder || p.folder.startsWith(folder + '/')).length, name = nameOf(folder); change({ kind: 'deleteFolder', path: folder }, `Map ${name} verwijderd` + (n ? `, met ${n} ${n === 1 ? 'bladwijzer' : 'bladwijzers'}` : '')); };
+$('all').onclick = () => { const n = data.pages.length; change({ kind: 'removeAll' }, n === 1 ? 'De bladwijzer is verwijderd' : `Alle ${n} bladwijzers verwijderd`); };
 $('sort').onclick = () => change({ kind: 'sort', folder }, 'Gesorteerd op naam');
 $('exp').onclick = async () => { const r = await ask({ kind: 'export' }); if (r.saved) toast('Bladwijzers bewaard als bestand', false); };
 $('imp').onclick = importDialog;

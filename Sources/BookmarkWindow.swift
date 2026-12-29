@@ -96,6 +96,9 @@ final class BookmarkWindow: NSWindowController {
                 library.edit(url: text("url"), title: text("title"), newURL: text("newURL"), folder: text("folder")).map { ["error": $0] } ?? [:]
             }
         case "remove": return change { $0.remove(urls); return [:] }
+        case "removeAll":
+            Store.shared.backUpLibrary()
+            return change { $0 = BookmarkLibrary(); return [:] }
         case "move": return change { $0.move(urls, to: text("folder"), before: m["before"] as? String); return [:] }
         case "sort": return change { $0.sortByName(in: text("folder")); return [:] }
         case "newFolder":

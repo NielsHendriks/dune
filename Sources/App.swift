@@ -251,6 +251,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleSuggestions(_ sender: Any?) { Store.shared.asksEngine.toggle() }
+    @objc func toggleSafariBookmarks(_ sender: Any?) {
+        Store.shared.showsSafariBookmarks.toggle()
+        windows.forEach { window in window.tabs.forEach { if $0.pageURL == nil, $0.webView != nil, !$0.isPrivate { $0.showStartPage() } } }
+    }
     @objc func toggleSleep(_ sender: Any?) { Store.shared.sleepsTabs.toggle() }
 
     @objc func resetSite(_ sender: NSMenuItem) {
@@ -468,6 +472,7 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(toggleControl(_:)): item.state = ClaudeControl.shared.isEnabled ? .on : .off
         case #selector(forgetClaudeSites(_:)): return ClaudeControl.shared.hasSites
         case #selector(toggleSuggestions(_:)): item.state = Store.shared.asksEngine ? .on : .off
+        case #selector(toggleSafariBookmarks(_:)): item.state = Store.shared.showsSafariBookmarks ? .on : .off
         case #selector(toggleSleep(_:)): item.state = Store.shared.sleepsTabs ? .on : .off
         case #selector(reopenTab(_:)): return !closedURLs.isEmpty
         default: break
@@ -519,6 +524,7 @@ extension AppDelegate: NSMenuDelegate {
         } else if menu === bookmarkMenu {
             add(menu, "Voeg bladwijzer toe", #selector(BrowserWindow.toggleBookmark(_:)), "d")
             add(menu, "Beheer bladwijzers", #selector(showBookmarks(_:)), "b", [.command, .option], target: self)
+            add(menu, "Toon Safari-bladwijzers op de startpagina", #selector(toggleSafariBookmarks(_:)), target: self)
             menu.addItem(.separator())
             fill(menu, folder: "")
         } else if menu === historyMenu {

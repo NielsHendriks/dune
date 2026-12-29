@@ -133,6 +133,12 @@ final class Store {
         set { UserDefaults.standard.set(newValue, forKey: "zoeksuggesties") }
     }
 
+    /// Bladwijzers uit Safari op de startpagina. Ze blijven in Safari zelf altijd staan.
+    var showsSafariBookmarks: Bool {
+        get { UserDefaults.standard.bool(forKey: "safari-bladwijzers") }
+        set { UserDefaults.standard.set(newValue, forKey: "safari-bladwijzers") }
+    }
+
     var sleepsTabs: Bool {
         get { UserDefaults.standard.object(forKey: "tabs-slapen") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "tabs-slapen") }
