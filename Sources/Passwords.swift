@@ -24,10 +24,15 @@ enum Passwords {
     const tell = () => { const now = fields().length > 0; if (now !== last) { last = now; webkit.messageHandlers.duneLogin.postMessage(now); } };
     tell(); addEventListener('load', tell); addEventListener('focusin', () => setTimeout(tell, 50)); setTimeout(tell, 1500); setTimeout(tell, 4000);
 
-    // Bij de eerste echte klik in een leeg inlogveld vraagt Dune macOS om Wachtwoorden te openen.
-    // Daarna niet meer vanzelf, zodat je ook gewoon kunt typen. Klikken door scripts tellen niet mee.
-    const asked = new WeakSet(), before = new WeakMap();
-    const ask = (e) => { if (asked.has(e) || e.value) return; asked.add(e); webkit.messageHandlers.duneLogin.postMessage('open'); };
+    // Bij elke echte klik in een leeg inlogveld vraagt Dune macOS om Wachtwoorden te openen, ook na een
+    // mislukte login. Sluit je het venster, dan kun je gewoon typen. Klikken door scripts tellen niet mee.
+    const asked = new WeakMap(), before = new WeakMap();
+    let latest = -9999;
+    const ask = (e, next) => {
+      const now = performance.now();
+      if (e.value || (!next && now - latest < 800)) return; // Een dubbelklik telt als één klik.
+      latest = now; asked.set(e, now); webkit.messageHandlers.duneLogin.postMessage('open');
+    };
     const wanted = (e) => e instanceof HTMLInputElement && (isPass(e) || isUser(e)) && !/new-password/i.test(e.autocomplete || '');
     addEventListener('click', (ev) => {
       if (!ev.isTrusted) return;
@@ -39,10 +44,10 @@ enum Passwords {
       const e = ev.composedPath()[0];
       if (!ev.isTrusted || !(e instanceof HTMLInputElement)) return;
       const grew = e.value.length - (before.get(e) || 0); before.set(e, e.value.length);
-      if (grew < 4 || !asked.has(e) || !isUser(e)) return;
+      if (grew < 4 || performance.now() - (asked.get(e) ?? -1e9) > 180000 || !isUser(e)) return;
       setTimeout(() => {
         const next = fields().find((f) => isPass(f) && !f.value && (!e.form || f.form === e.form));
-        if (next && !asked.has(next)) { next.focus(); ask(next); }
+        if (next) { next.focus(); ask(next, true); }
       }, 500);
     }, true);
     })();

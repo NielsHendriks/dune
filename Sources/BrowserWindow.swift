@@ -38,6 +38,7 @@ final class BrowserWindow: NSWindowController {
     private var previousTyped = ""
     private var statusCounter = 0
     private var isClosing = false
+    private var becameKeyAt = Date.distantPast
 
     init(app: AppDelegate, isPrivate: Bool) {
         self.app = app
@@ -568,6 +569,8 @@ final class BrowserWindow: NSWindowController {
     /// Na een klik in een inlogveld: het Wachtwoorden-venster van macOS openen, met je logins en Touch ID.
     func openPasswords(for tab: Tab) {
         guard tab === active, let view = tab.webView, let window, window.isKeyWindow else { return }
+        // Sluit je het Wachtwoorden-venster door in het veld te klikken, dan moet het dicht blijven.
+        guard Date().timeIntervalSince(becameKeyAt) > 0.4 else { return }
         // macOS moet eerst weten dat de cursor in het veld staat.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let self, self.active === tab, window.isKeyWindow else { return }
@@ -737,6 +740,7 @@ extension BrowserWindow: NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) { placeWindowButtons() }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        becameKeyAt = Date()
         placeWindowButtons()
         extensions?.didFocusWindow(self)
     }
