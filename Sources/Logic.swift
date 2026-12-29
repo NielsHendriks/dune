@@ -41,15 +41,28 @@ enum Address {
         if text.isEmpty { return nil }
         let lower = text.lowercased()
 
+        // Een pad naar een bestand op je Mac.
+        if text.hasPrefix("~/") { return URL(fileURLWithPath: NSHomeDirectory() + text.dropFirst()) }
+        if text.hasPrefix("/Users/") || text.hasPrefix("/Volumes/") { return URL(fileURLWithPath: text) }
+
         for scheme in ["http://", "https://", "file://"] where lower.hasPrefix(scheme) {
+            // "http://nu.nl is stuk" is een vraag, geen adres.
+            let host = text.dropFirst(scheme.count).prefix { !"/?#".contains($0) }
+            if host.contains(where: { $0.isWhitespace }) { return engine.url(for: text) }
             return URL(string: text.replacingOccurrences(of: " ", with: "%20")) ?? engine.url(for: text)
         }
         if lower == "about:blank" { return URL(string: text) }
-        if text.contains(where: { $0.isWhitespace }) { return engine.url(for: text) }
-
         let hostAndPort = lower.prefix { !"/?#".contains($0) }
+        if text.contains(where: { $0.isWhitespace }) {
+            // Alleen een spatie achter het vraagteken hoort nog bij een adres: "nu.nl/zoek?q=een twee".
+            guard let mark = text.firstIndex(of: "?"), !text[..<mark].contains(where: { $0.isWhitespace }), text[..<mark].contains("/"), looksLikeHost(String(hostAndPort)) else { return engine.url(for: text) }
+            return resolve(text.replacingOccurrences(of: " ", with: "%20"), engine: engine)
+        }
+        if hostAndPort.hasPrefix("["), let url = URL(string: "http://" + text), url.host?.contains(":") == true { return url }
         let parts = hostAndPort.split(separator: ":", omittingEmptySubsequences: false)
-        let host = String(parts.first ?? "")
+        var host = String(parts.first ?? "")
+        if host.hasSuffix(".") { host.removeLast() }
+        if parts.count == 1, !text.contains("/"), let ending = host.split(separator: ".").last, fileEndings.contains(String(ending)) { return engine.url(for: text) }
         let portOK = parts.count == 1 || (parts.count == 2 && Int(parts[1]) != nil)
 
         if portOK, looksLikeHost(host) {
@@ -58,6 +71,9 @@ enum Address {
         }
         return engine.url(for: text)
     }
+
+    /// Eindigt iets hierop, dan bedoel je bijna altijd een bestand of programma en geen site.
+    private static let fileEndings: Set<String> = ["js", "ts", "jsx", "tsx", "css", "html", "json", "pdf", "docx", "xlsx", "pptx", "csv", "txt", "png", "jpg", "jpeg", "gif", "svg", "php", "yml", "yaml", "xml", "log", "exe", "dmg", "md"]
 
     static func isIPv4(_ host: String) -> Bool {
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
@@ -96,8 +112,8 @@ enum Address {
     static func complete(_ typed: String, from pages: [SavedPage]) -> String? {
         let t = typed.lowercased()
         guard t.count >= 2, !t.contains(where: { $0.isWhitespace || $0 == "/" }) else { return nil }
-        for page in pages {
-            let short = shortHost(page.url)
+        for page in pages where !page.url.hasPrefix("file:") {
+            let short = shown(page.url)
             if short.hasPrefix(t), short != t { return short }
             if t.hasPrefix("www"), ("www." + short).hasPrefix(t), "www." + short != t { return "www." + short }
         }

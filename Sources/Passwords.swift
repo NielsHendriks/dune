@@ -9,12 +9,19 @@ enum Passwords {
     const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && !e.disabled && !e.readOnly && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true })); };
     const isPass = (e) => e.type === 'password' || /current-password/i.test(e.autocomplete || '');
     // Een e-mailveld telt alleen mee als de pagina of het formulier over inloggen gaat, dus niet bij een nieuwsbrief.
-    const login = /(log|sign)[-_ ]?(in|on)\b|\binlog|aanmeld|account|auth|identity|\bsso\b|\bidp?\b|wachtwoord|password/i;
-    const isUser = (e) => /^(text|email|tel|)$/.test(e.type) && (/username|webauthn/i.test(e.autocomplete || '')
-      || (e.type === 'email' || /(^|[^a-z])(user(name)?|login|e?-?mail(adres|address)?|gebruiker(snaam)?|identifier|account)([^a-z]|$)/i.test([e.name, e.id, e.placeholder].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2')))
+    const login = /(log|sign)[-_ ]?(in|on)\b|\binlog|aanmeld|\baccounts?\b|\bo?auth2?\b|identity|\bsso\b|\bidp?\b|wachtwoord|password/i;
+    const never = (e) => /new-password|one-time-code|(^|\s)cc-/i.test(e.autocomplete || '') || /(^|[^a-z])(cvc|cvv|otp|totp|2fa)([^a-z]|$)/i.test((e.name || '') + ' ' + (e.id || ''));
+    // Twee wachtwoordvelden bij elkaar: een account maken of een wachtwoord wijzigen.
+    const signUp = (e) => { const p = [...(e.form || document).querySelectorAll('input[type=password]')].filter(seen); return p.length > 1 || p.some((x) => /new-password/i.test(x.autocomplete || '')); };
+    // Eén wachtwoordveld met een tekstveld erboven: dat bovenste is de gebruikersnaam, hoe het ook heet.
+    const above = (e) => { if (!e.form || !/^(text|email|tel)$/.test(e.type)) return false; const all = [...e.form.querySelectorAll('input')].filter((x) => seen(x) && /^(text|email|tel|password)$/.test(x.type)); const i = all.findIndex((x) => x.type === 'password'); return i > 0 && all[i - 1] === e; };
+    const labels = (e) => e.labels ? [...e.labels].map((l) => l.innerText).join(' ') : '';
+    const isUser = (e) => above(e) || isNamedUser(e);
+    const isNamedUser = (e) => /^(text|email|tel|)$/.test(e.type) && (/username|webauthn/i.test(e.autocomplete || '')
+      || (e.type === 'email' || /(^|[^a-z])(user(name)?|login|e?-?mail(adres|address)?|gebruiker(snaam)?|identifier|account)([^a-z]|$)/i.test([e.name, e.id, e.placeholder, labels(e)].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2')))
         && (!!e.form?.querySelector('input[type=password]') || login.test([location.host, location.pathname, document.title].join(' '))
           || !!e.form && login.test([e.form.getAttribute('action'), e.form.id, e.form.className].join(' '))) && !/news|nieuwsbrief|subscribe|zoek|search/i.test([e.form?.getAttribute('action'), e.form?.id, e.form?.className, e.name].join(' ')));
-    const fields = () => [...document.querySelectorAll('input')].filter((e) => (isPass(e) || isUser(e)) && seen(e));
+    const fields = () => [...document.querySelectorAll('input')].filter((e) => (isPass(e) || isUser(e)) && !never(e) && !signUp(e) && seen(e));
     """#
 
     /// Meldt aan Dune dat er een inlogveld op de pagina staat.
@@ -33,7 +40,7 @@ enum Passwords {
       if (e.value || (!next && now - latest < 800)) return; // Een dubbelklik telt als één klik.
       latest = now; asked.set(e, now); webkit.messageHandlers.duneLogin.postMessage('open');
     };
-    const wanted = (e) => e instanceof HTMLInputElement && (isPass(e) || isUser(e)) && !/new-password/i.test(e.autocomplete || '');
+    const wanted = (e) => e instanceof HTMLInputElement && (isPass(e) || isUser(e)) && !never(e) && !signUp(e);
     addEventListener('click', (ev) => {
       if (!ev.isTrusted) return;
       const e = ev.composedPath()[0], field = e?.closest?.('label')?.control || e;

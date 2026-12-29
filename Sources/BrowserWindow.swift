@@ -502,8 +502,9 @@ final class BrowserWindow: NSWindowController {
         if let item = suggestions.current { return pick(item) }
         hideSuggestions()
         guard let active, let url = Address.resolve(addressField.stringValue, engine: Store.shared.engine) else { return }
+        let typed = addressField.stringValue
         window?.makeFirstResponder(active.webView)
-        active.load(url)
+        active.loadTyped(url, typed)
     }
 
     @objc func goBackPage(_ sender: Any?) { _ = active?.webView?.goBack() }

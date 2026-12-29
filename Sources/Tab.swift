@@ -291,7 +291,16 @@ final class Tab: NSObject {
 
     // MARK: Laden
 
+    /// Voor een adres zonder "https://" dat je zelf typte: lukt https niet, dan vraagt Dune of het zonder mag.
+    func loadTyped(_ url: URL, _ text: String) {
+        load(url)
+        guard webView != nil, url.scheme == "https", !text.lowercased().contains("://"), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+        parts.scheme = "http"
+        upgradedFrom = parts.url
+    }
+
     func load(_ url: URL) {
+        upgradedFrom = nil
         if isExtensionPage, webView != nil, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") {
             // Een pagina van een extensie heeft een eigen weergave, die geen gewone sites kan openen.
             close(keep: true)
@@ -341,7 +350,9 @@ final class Tab: NSObject {
         if Today.isToday(failing) { return todayUnavailable() }
         if let original = upgradedFrom, failing?.host == original.host {
             upgradedFrom = nil
-            return showInsecure(original)
+            // Alleen als https zelf niet lukt. Geen internet of een onbekende site is een ander probleem.
+            let elsewhere = [NSURLErrorNotConnectedToInternet, NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed, NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost]
+            if error.domain != NSURLErrorDomain || !elsewhere.contains(error.code) { return showInsecure(original) }
         }
         let blocked = error.domain == "WebKitErrorDomain" && error.code == 104
         showMessage(failing, blocked ? "De adblocker houdt deze pagina tegen." : error.localizedDescription, blocked: blocked)
@@ -544,6 +555,7 @@ extension Tab: WKNavigationDelegate {
             upgradedFrom = nil
             let url = webView.url
             committed = url?.scheme == "about" ? nil : url
+            if let host = url?.host?.lowercased(), url?.scheme == "https" { upgradedAt[host] = nil }
             wasSecure = webView.hasOnlySecureContent
             if let url = committed {
                 let today = Today.isToday(url)

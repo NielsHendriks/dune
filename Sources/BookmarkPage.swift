@@ -88,7 +88,7 @@ function drawList(searching) {
     r.append(icon, el('div', { className: 't' }, el('b', { textContent: p.title || h }), el('small', { textContent: h + (p.folder && (searching || folder === ALL) ? ' in ' + p.folder.replaceAll('/', ' › ') : '') })), edit);
     r.onclick = (e) => pick(p.url, e); r.ondblclick = () => ask({ kind: 'open', urls: [p.url] });
     r.ondragstart = (e) => { if (!picked.has(p.url)) { picked = new Set([p.url]); mark(); } e.dataTransfer.setData('text/uri-list', p.url); e.dataTransfer.effectAllowed = 'move'; };
-    if (!searching && folder !== ALL) { r.ondragover = (e) => { e.preventDefault(); r.classList.add('above'); }; r.ondragleave = () => r.classList.remove('above'); r.ondrop = (e) => { e.preventDefault(); r.classList.remove('above'); if (picked.size && !picked.has(p.url)) change({ kind: 'move', urls: [...picked], folder, before: p.url }); }; }
+    if (!searching && folder !== ALL) { r.ondragover = (e) => { if (e.dataTransfer.types.includes('dune/folder')) return; e.preventDefault(); r.classList.add('above'); }; r.ondragleave = () => r.classList.remove('above'); r.ondrop = (e) => { e.preventDefault(); e.stopPropagation(); r.classList.remove('above'); if (e.dataTransfer.types.includes('dune/folder')) return; if (picked.size && !picked.has(p.url)) change({ kind: 'move', urls: [...picked], folder, before: p.url }); }; }
     return r;
   }));
   list.scrollTop = y; loadIcons();
@@ -142,6 +142,10 @@ async function importDialog() {
   const no = el('button', { textContent: 'Annuleer' }); no.onclick = () => d.close();
   d.replaceChildren(el('h2', { textContent: 'Bladwijzers importeren' }), box, el('p', { style: 'color:var(--soft);margin:0 0 12px', textContent: 'In Safari maak je het bestand via Archief > Exporteer. Wat je al hebt, komt er niet dubbel in.' }), err, el('div', { className: 'end' }, no)); d.showModal();
 }
+// Onder de laatste regel loslaten zet de bladwijzer achteraan.
+const toEnd = (e) => folder !== ALL && !$('q').value && picked.size && !e.dataTransfer.types.includes('dune/folder');
+$('list').ondragover = (e) => { if (e.target === $('list') && toEnd(e)) e.preventDefault(); };
+$('list').ondrop = (e) => { if (e.target === $('list') && toEnd(e)) { e.preventDefault(); change({ kind: 'move', urls: [...picked], folder }); } };
 $('q').oninput = () => { limit = 200; $('list').scrollTop = 0; draw(); };
 $('list').onscroll = () => { const l = $('list'); if (limit < shown.length && l.scrollTop + l.clientHeight > l.scrollHeight - 400) { limit += 200; drawList(!!$('q').value.trim()); } };
 addEventListener('keydown', (e) => {

@@ -35,6 +35,15 @@ enum SafetyTest { static func run() -> Int { var bad=0
  ok("sug leeg",Suggest.rank("  ",tabs:[],bookmarks:bk,history:hs).isEmpty && Suggest.rank("zzz",tabs:[],bookmarks:bk,history:hs).isEmpty)
  for t in ["weer haarlem","jurk","rok 2026"] { ok("vraag wel "+t,Suggest.mayAskEngine(t)) }
  for t in ["j","nos.nl","https://x.nl/a","ik@pom.nl","localhost:3000/x","Geh3im!wachtwoord","4917484589"] { ok("vraag niet "+t,!Suggest.mayAskEngine(t)) }
+ for (h,w) in [("rabobank.com-login.nl","rabobank.nl"),("rabobank.nl-inloggen.com","rabobank.nl"),("www-rabobank.nl","rabobank.nl"),("mijnrabobank.nl","rabobank.nl"),("cjib-betalen.nl","cjib.nl"),("marktplaats-verificatie.nl","marktplaats.nl"),("netflix-login.com","netflix.com")] { let r=Safety.imitates(h); ok("nep \(h) -> \(r ?? "nil")",r==w) }
+ for h in ["revolt.tv","mijn.host","mijnenergie.nl","shopify-partners.com","apple.stackexchange.com","google-analytics.com","www.mijnwoordenboek.nl","mijn.overheid.nl"] { let r=Safety.imitates(h); if let r {ok("onterecht \(h) -> \(r)",false)} }
+ func adr(_ t:String)->String? { Address.resolve(t,engine:.google)?.absoluteString }
+ ok("adres",adr("nu.nl.")=="https://nu.nl." && adr("[::1]:3000")=="http://[::1]:3000" && adr("nu.nl/zoek?q=een twee")=="https://nu.nl/zoek?q=een%20twee" && adr("/Users/niels/a b.html")=="file:///Users/niels/a%20b.html")
+ ok("zoeken",adr("node.js")!.contains("google") && adr("README.md")!.contains("google") && adr("http://nu.nl is stuk")!.contains("google") && adr("nu.nl/index.html")=="https://nu.nl/index.html")
+ ok("aanvullen met poort",Address.complete("loc",from:[SavedPage(title:"",url:"file:///x",date:now),SavedPage(title:"",url:"http://localhost:3000/",date:now)])=="localhost:3000")
+ var N=BookmarkLibrary(); ok("bm zelfde adres",N.add(title:"a",url:"a.nl") && !N.add(title:"a",url:"https://A.nl/") && N.contains("https://a.nl/"))
+ let rare=BookmarkLibrary.parseHTML("<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF=\"https://x.nl/\" ADD_DATE=\"nan\">é &amp; <b>x</b></A><DT><A HREF=\"https://y.nl/\" ADD_DATE=\"1e30\">y</a></DL>")!; ok("bm rare datum",rare.count==2 && rare.allSatisfy{$0.date==nil} && rare[0].title=="é & x")
+ let big="<!DOCTYPE NETSCAPE-Bookmark-file-1><DL>"+(0..<10000).map{"<DT><A HREF=\"https://s\($0).nl/\" ICON=\"data:image/png;base64,\(String(repeating:"A",count:300))\">Café \($0)</A>\n"}.joined()+"</DL>"; let t0=Date(); let bb=BookmarkLibrary.parseHTML(big)!; ok("bm groot \(Date().timeIntervalSince(t0))",bb.count==10000 && Date().timeIntervalSince(t0)<8)
  ok("sug antwoord",Suggest.parse(Data(#"["jur",["jurk","jurken"],[],{}]"#.utf8))==["jurk","jurken"] && Suggest.parse(Data("<html>".utf8)).isEmpty)
  ok("sug adres",SearchEngine.google.suggestURL(for:"a&b c")!.absoluteString.hasSuffix("q=a%26b%20c") && SearchEngine.startpage.suggestURL(for:"a")==nil)
  return bad } }

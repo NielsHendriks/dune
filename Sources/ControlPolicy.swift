@@ -24,9 +24,10 @@ enum ControlPolicy {
         "verwijder", "verwijderen", "wis", "wissen", "opzeggen", "annuleer", "bevestig", "bevestigen", "akkoord", "accepteer", "accepteren", "overmaken", "overboeken",
         "installeer", "autoriseer", "goedkeuren", "ondertekenen", "uitnodigen", "inschrijven", "aanmelden", "registreren",
         "buy", "order", "pay", "purchase", "checkout", "reserve", "book", "subscribe", "send", "submit", "post", "publish", "share", "reply", "tweet",
-        "delete", "remove", "erase", "discard", "confirm", "accept", "agree", "approve", "authorize", "transfer", "withdraw", "install", "sign", "invite", "register",
+        "delete", "remove", "erase", "discard", "confirm", "accept", "agree", "approve", "authorize", "withdraw", "install", "sign", "invite", "register",
         "ja", "yes", "ok", "oke", "doorgaan", "continue", "proceed", "toestaan", "allow", "grant", "opslaan", "bewaar", "bewaren", "save", "archiveer", "archive",
-        "deactiveer", "deactiveren", "deactivate", "disable", "merge", "leegmaken", "legen", "uitschrijven", "unsubscribe", "subscription", "abonnement", "apply", "toepassen", "doneer", "donate",
+        "deactiveer", "deactiveren", "deactivate", "disable", "merge", "leegmaken", "uitschrijven", "unsubscribe", "subscription", "abonnement", "apply", "toepassen", "doneer", "donate",
+        "bestelling", "afronden", "abonnee", "abonneer", "stopzetten", "beëindig", "beëindigen", "meld", "terugbetalen", "terugbetaling", "refund", "indienen", "doorsturen", "forward", "legen", "transfer", "cancel",
         "bestätigen", "kaufen", "bezahlen", "löschen", "senden", "absenden", "acheter", "payer", "envoyer", "supprimer", "confirmer",
     ]
 
@@ -45,7 +46,7 @@ enum ControlPolicy {
     const D = window.__dune || (window.__dune = { map: new Map(), ids: new WeakMap(), next: 1 });
     const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
     const secret = (e) => e.matches('input') && (e.type === 'password' || D.ids.get(e)?.secret || /(^|\s)(cc-|one-time-code|current-password|new-password)/i.test(e.autocomplete || ''))
-      || /(card.?number|cardnum|cvc|cvv|iban|passw|wachtwoord|pincode|credit.?card|kaartnummer|security.?code|one.?time)|(^|[^a-z])(otp|totp|mfa|2fa|bsn)([^a-z]|$)/i.test((e.name || '') + ' ' + (e.id || ''));
+      || /(card.?number|cardnum|cvc|cvv|iban|passw|wachtwoord|pincode|credit.?card|kaartnummer|security.?code|one.?time)|(^|[^a-z])(otp|totp|mfa|2fa|bsn|pwd|ssn)([^a-z]|$)/i.test((e.name || '') + ' ' + (e.id || ''));
     const nameOf = (e) => {
       const by = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map((i) => i && e.getRootNode().getElementById?.(i)?.textContent).filter(Boolean).join(' ');
       const own = e.matches('input,select,textarea') ? '' : e.innerText || e.textContent;
@@ -109,6 +110,7 @@ enum ControlPolicy {
     };
     walk(document);
     const text = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+    if (lines.length >= 400) lines.push('(Er zijn meer onderdelen; alleen de eerste 400 staan hier.)');
     return { title: document.title, text: text.slice(offset, offset + 20000), length: text.length, items: lines.join('\n') };
     """#
 

@@ -20,7 +20,18 @@ struct BookmarkLibrary: Codable, Equatable {
             full = (Address.isLocal(host) ? "http://" : "https://") + t
         }
         guard let url = URL(string: full), ["http", "https", "file"].contains(url.scheme?.lowercased() ?? ""), url.isFileURL || url.host?.isEmpty == false else { return nil }
-        return url.absoluteString
+        // "a.nl" en "a.nl/" zijn dezelfde pagina.
+        guard !url.isFileURL, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        if parts.percentEncodedPath.isEmpty { parts.percentEncodedPath = "/" }
+        if let host = parts.percentEncodedHost { parts.percentEncodedHost = host.lowercased() }
+        parts.scheme = parts.scheme?.lowercased()
+        return parts.url?.absoluteString ?? url.absoluteString
+    }
+
+    /// Een datum uit een vreemd bestand kan onzin zijn, en daar loopt bewaren op stuk.
+    static func sane(_ date: Date?) -> Date? {
+        guard let seconds = date?.timeIntervalSince1970, seconds.isFinite, seconds > 0, seconds < 4_102_444_800 else { return nil }
+        return date
     }
 
     static func cleanName(_ name: String) -> String {
@@ -149,7 +160,7 @@ struct BookmarkLibrary: Codable, Equatable {
                 } else if let url = child["url"] as? String {
                     // Chrome telt in microseconden vanaf 1601.
                     let stamp = Double(child["date_added"] as? String ?? "").map { Date(timeIntervalSince1970: $0 / 1_000_000 - 11_644_473_600) }
-                    out.append(Imported(title: title, url: url, folder: path, date: stamp))
+                    out.append(Imported(title: title, url: url, folder: path, date: sane(stamp)))
                 }
             }
         }
@@ -164,18 +175,33 @@ struct BookmarkLibrary: Codable, Equatable {
         guard html.range(of: "<DT>", options: .caseInsensitive) != nil || html.range(of: "NETSCAPE-Bookmark", options: .caseInsensitive) != nil else { return nil }
         var out: [Imported] = [], path: [String] = [], pending: String?
         var depth: [Bool] = [] // Of deze <DL> bij een map hoort.
-        var rest = html[...]
+        // Per byte lezen: zoeken per letterteken is bij grote bestanden met accenten honderden keren trager.
+        let bytes = Array(html.utf8)
+        var at = 0
+        func string(_ from: Int, _ to: Int) -> String { String(decoding: bytes[from..<to], as: UTF8.self) }
         func text(until tag: String) -> String {
-            guard let end = rest.range(of: tag, options: .caseInsensitive) else { return "" }
-            let raw = String(rest[..<end.lowerBound])
-            rest = rest[end.upperBound...]
-            return unescape(raw.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let wanted = Array(tag.utf8)
+            var out: [UInt8] = [], inTag = false, i = at
+            while i < bytes.count {
+                if bytes[i] == 60, i + wanted.count <= bytes.count, (0..<wanted.count).allSatisfy({ bytes[i + $0] | 32 == wanted[$0] | 32 }) {
+                    at = i + wanted.count
+                    return unescape(String(decoding: out, as: UTF8.self)).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if bytes[i] == 60 { inTag = true } else if bytes[i] == 62, inTag { inTag = false } else if !inTag { out.append(bytes[i]) }
+                i += 1
+            }
+            return ""
         }
-        while let open = rest.firstIndex(of: "<") {
-            rest = rest[rest.index(after: open)...]
-            guard let close = rest.firstIndex(of: ">") else { break }
-            let tag = String(rest[..<close]), lower = tag.lowercased()
-            rest = rest[rest.index(after: close)...]
+        while at < bytes.count {
+            guard bytes[at] == 60 else { at += 1; continue }
+            let start = at + 1
+            var end = start
+            while end < bytes.count, bytes[end] != 62 { end += 1 }
+            guard end < bytes.count else { break }
+            at = end + 1
+            // Ingebedde plaatjes maken een regel lang; de naam van de tag staat vooraan.
+            let lower = string(start, min(end, start + 12)).lowercased()
+            let tag = lower.hasPrefix("a ") ? string(start, end) : ""
             if lower.hasPrefix("h3") {
                 pending = cleanName(text(until: "</h3>"))
             } else if lower == "dl" || lower.hasPrefix("dl ") {
@@ -184,7 +210,7 @@ struct BookmarkLibrary: Codable, Equatable {
                 if depth.popLast() == true { path.removeLast() }
             } else if lower.hasPrefix("a "), let url = attribute("href", tag) {
                 let added = attribute("add_date", tag).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
-                out.append(Imported(title: text(until: "</a>"), url: unescape(url), folder: path.joined(separator: "/"), date: added))
+                out.append(Imported(title: text(until: "</a>"), url: unescape(url), folder: path.joined(separator: "/"), date: sane(added)))
             }
         }
         return out
