@@ -2,7 +2,7 @@ name: Bouw
 on: [push, workflow_dispatch]
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: macos-15-intel # De arm-Macs van GitHub zijn vaak bezet.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

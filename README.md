@@ -8,6 +8,10 @@ Een simpele, snelle Mac-browser op WebKit. Vereist macOS 15.4 of nieuwer.
 
 Dit bouwt de app, zet hem in Programma's en opent hem. De eerste keer kan macOS vragen om de ontwikkelhulpmiddelen te installeren.
 
+## Bijwerken
+
+Kies in Dune **Dune > Werk Dune bij…**. Dune haalt dan de nieuwste code op, bouwt hem en opent opnieuw. De broncode staat daarvoor in `~/Library/Application Support/Dune/Bron`.
+
 ## Wat erin zit
 
 | Onderdeel | Bestand |
@@ -22,6 +26,13 @@ Dit bouwt de app, zet hem in Programma's en opent hem. De eerste keer kan macOS 
 | Bediening door Claude (MCP) | `Sources/ClaudeControl.swift`, `Sources/ControlPolicy.swift`, `Sources/MCP.swift`, `Sources/LocalSocket.swift` |
 | Apple Wachtwoorden | `Sources/Passwords.swift` |
 | Webinspecteur | `Sources/Inspector.swift` |
+| Suggesties in de zoekbalk | `Sources/Suggest.swift`, `Sources/SuggestionView.swift` |
+| Downloads | `Sources/Downloads.swift` |
+| Geschiedenis | `Sources/HistoryWindow.swift` |
+| Agendaknop | `Sources/Agenda.swift` |
+| Rechten per site | `Sources/SiteRights.swift` |
+| Geluid en dempen | `Sources/PageAudio.swift` |
+| Bijwerken | `Sources/Updater.swift`, `vervang.sh` |
 | Beveiliging: nepsites, https, downloads | `Sources/Safety.swift`, `Sources/Quarantine.swift` |
 | Bladwijzers | `Sources/Bookmarks.swift`, `Sources/BookmarkWindow.swift`, `Sources/BookmarkPage.swift` |
 | Vandaag als startpagina | `Sources/Today.swift` |
