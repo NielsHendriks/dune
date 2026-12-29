@@ -45,7 +45,7 @@ final class SidebarView: NSView {
 
         if Store.shared.pinsAsTiles, !pinned.isEmpty {
             let gap: CGFloat = 6
-            let columns = max(3, min(6, Int((width + gap) / 62)))
+            let columns = 4
             let side = (width - gap * CGFloat(columns - 1)) / CGFloat(columns)
             for (i, item) in pinned.enumerated() {
                 item.isTile = true
