@@ -67,8 +67,7 @@ final class Today: NSObject, WKScriptMessageHandlerWithReply, CLLocationManagerD
               let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return (nil, "Niet toegestaan") }
         switch kind {
         case "bookmarks":
-            let items = Store.shared.bookmarks.enumerated().map { ["id": "dune-\($0.offset)", "title": $0.element.title, "url": $0.element.url] }
-            return (items, nil)
+            return (Store.shared.library.tree(), nil)
         case "location":
             guard let place = await location() else { return (NSNull(), nil) }
             return ([place.coordinate.latitude, place.coordinate.longitude], nil)

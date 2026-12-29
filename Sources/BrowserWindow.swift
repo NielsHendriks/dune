@@ -468,6 +468,8 @@ final class BrowserWindow: NSWindowController {
         guard let active, let url = active.pageURL?.absoluteString else { return }
         Store.shared.toggleBookmark(title: active.title, url: url)
         app.windows.forEach { $0.refreshBar() }
+        app.bookmarksChanged()
+        showStatus(Store.shared.isBookmarked(url) ? "Bladwijzer bewaard" : "Bladwijzer verwijderd")
     }
 
     @objc func toggleShield(_ sender: Any?) {

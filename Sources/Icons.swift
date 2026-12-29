@@ -40,6 +40,19 @@ final class IconStore {
         return image
     }
 
+    /// Klein plaatje voor in een lijst, alleen als het al bewaard is.
+    func png(for url: URL?) -> Data? {
+        guard let icon = cached(for: url) else { return nil }
+        let size = 40
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4,
+                                            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        icon.draw(in: NSRect(x: 0, y: 0, width: size, height: size), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+        return bitmap.representation(using: .png, properties: [:])
+    }
+
     private static func image(from data: Data) -> NSImage? {
         guard Favicon.looksLikeImage(data), let image = NSImage(data: data), image.isValid,
               image.size.width > 0, image.size.height > 0 else { return nil }

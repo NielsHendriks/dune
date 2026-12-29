@@ -12,4 +12,13 @@ enum SafetyTest { static func run() -> Int { var bad=0
  ok("xml",Safety.offeredVersion("<?xml version=\"1.0\"?><gupdate protocol='2.0'><app appid=\"a\" status=\"ok\"><updatecheck codebase=\"https://x/y.crx\" status=\"ok\" version=\"4.9.99\"/></app></gupdate>")=="4.9.99" && Safety.offeredVersion("<gupdate><app><updatecheck status=\"noupdate\"/></app></gupdate>")==nil)
  let m=Safety.missingFeatures(Data("\u{FEFF}{\n// uitleg\n\"permissions\":[\"storage\",{\"x\":1},\"downloads\"],\"optional_permissions\":[\"proxy\"]}".utf8)); ok("vpn",m.essential.count==1 && m.optional==["downloads"])
  let q=Safety.missingFeatures(Data("{\"permissions\":[\"storage\",\"tabs\"]}".utf8)); ok("gewoon",q.essential.isEmpty && q.optional.isEmpty)
+ var L=BookmarkLibrary(); ok("bm add",L.add(title:"A",url:"https://a.nl/") && !L.add(title:"A2",url:"https://a.nl/") && !L.add(title:"x",url:"javascript:alert(1)") && L.add(title:"B",url:"b.nl/x",folder:"Werk/POM"))
+ ok("bm mappen",L.folders==["Werk","Werk/POM"] && L.pages[1].url=="https://b.nl/x"); ok("bm in zichzelf",L.relocate("Werk",to:"Werk/POM/Werk")==nil)
+ ok("bm hernoem",L.relocate("Werk",to:"Kantoor")=="Kantoor" && L.pages[1].folder=="Kantoor/POM" && L.folders==["Kantoor","Kantoor/POM"])
+ _ = L.createFolder("Werk/x",in:""); ok("bm slash",L.folders.last=="Werk∕x"); L.move(["https://b.nl/x"],to:"",before:"https://a.nl/"); ok("bm volgorde",L.pages.map{$0.title}==["B","A"] && L.pages[0].folder==nil)
+ ok("bm edit",L.edit(url:"https://a.nl/",title:"A",newURL:"https://b.nl/x",folder:"") != nil && L.edit(url:"https://a.nl/",title:" Nieuw ",newURL:"c.nl",folder:"Kantoor")==nil && L.pages[1].title=="Nieuw")
+ _ = L.add(title:"<Q> & \"x\"",url:"https://q.nl/?a=1&b=2",folder:"Kantoor/POM"); let back=BookmarkLibrary.parseHTML(L.html())!; var M=BookmarkLibrary(); let r=M.merge(back,into:"")
+ ok("bm heen en terug",r.added==3 && Set(M.pages.map{"\($0.title)|\($0.url)|\($0.folder ?? "")"})==Set(L.pages.map{"\($0.title)|\($0.url)|\($0.folder ?? "")"}))
+ let ch=BookmarkLibrary.parseChrome(Data(#"{"roots":{"bookmark_bar":{"children":[{"type":"url","name":"X","url":"https://x.nl/","date_added":"13380000000000000"},{"type":"folder","name":"Map/1","children":[{"type":"url","name":"JS","url":"javascript:1"},{"type":"url","name":"Y","url":"https://y.nl/"}]}]},"other":{"children":[{"type":"url","name":"Z","url":"https://x.nl/"}]}}}"#.utf8))!; let s=M.merge(ch,into:"Chrome"); ok("bm chrome",s.added==2 && s.double==1 && s.skipped==1 && M.pages.last!.folder=="Chrome/Map∕1")
+ ok("bm verkeerd bestand",BookmarkLibrary.parseHTML("<html>hoi</html>")==nil && BookmarkLibrary.parseChrome(Data("{}".utf8))==nil); L.deleteFolder("Kantoor"); ok("bm map weg",L.pages.count==1 && L.folders==["Werk∕x"])
  return bad } }

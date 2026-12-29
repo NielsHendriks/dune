@@ -5,6 +5,8 @@ struct SavedPage: Codable, Equatable {
     var title: String
     var url: String
     var date: Date
+    /// Pad van de map, alleen bij bladwijzers.
+    var folder: String?
 }
 
 enum SearchEngine: String, CaseIterable {

@@ -23,6 +23,7 @@ Dit bouwt de app, zet hem in Programma's en opent hem. De eerste keer kan macOS 
 | Apple Wachtwoorden | `Sources/Passwords.swift` |
 | Webinspecteur | `Sources/Inspector.swift` |
 | Beveiliging: nepsites, https, downloads | `Sources/Safety.swift`, `Sources/Quarantine.swift` |
+| Bladwijzers | `Sources/Bookmarks.swift`, `Sources/BookmarkWindow.swift`, `Sources/BookmarkPage.swift` |
 | Vandaag als startpagina | `Sources/Today.swift` |
 | Menu's en start | `Sources/App.swift` |
 
@@ -41,6 +42,6 @@ Dune vraagt toestemming per site en een akkoord bij knoppen die het herkent als 
 
 ## Test
 
-    swiftc -parse-as-library Sources/Logic.swift Sources/FilterList.swift Sources/Safety.swift Tests/*.swift -o /tmp/dune-test && /tmp/dune-test
+    swiftc -parse-as-library Sources/Logic.swift Sources/FilterList.swift Sources/Safety.swift Sources/Bookmarks.swift Tests/*.swift -o /tmp/dune-test && /tmp/dune-test
 
 Op GitHub bouwt `.github/workflows/bouw.yml` de app bij elke push op een echte Mac. In een privérepo kost dat Actions-minuten.

@@ -20,7 +20,9 @@ enum DuneApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var windows: [BrowserWindow] = []
     var closedURLs: [URL] = []
+    private lazy var folderFiller = FolderFiller(app: self)
     private var isQuitting = false
+    private var bookmarkWindow: BookmarkWindow?
     private let bookmarkMenu = NSMenu(title: "Bladwijzers")
     private let historyMenu = NSMenu(title: "Geschiedenis")
     private let claudeMenu = NSMenu(title: "Claude")
@@ -142,6 +144,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let text = sender.representedObject as? String, let url = URL(string: text) else { return }
         if let tab = currentWindow?.active { tab.load(url) } else { openWindow(empty: true).addTab(url, select: true) }
     }
+
+    @objc func showBookmarks(_ sender: Any?) {
+        let window = bookmarkWindow ?? BookmarkWindow(app: self)
+        bookmarkWindow = window
+        window.present()
+    }
+
+    func bookmarksChanged() { bookmarkWindow?.reload() }
 
     @objc func chooseEngine(_ sender: NSMenuItem) {
         if let engine = SearchEngine(rawValue: sender.title) { Store.shared.engine = engine }
@@ -354,6 +364,26 @@ extension AppDelegate: NSMenuDelegate {
         }
     }
 
+    /// Submappen vult Dune pas als je ze opent, zodat duizenden bladwijzers het menu niet traag maken.
+    private func fill(_ menu: NSMenu, folder: String) {
+        let library = Store.shared.library
+        for path in library.subfolders(of: folder) {
+            let sub = FolderMenu(title: BookmarkLibrary.name(path))
+            sub.path = path
+            sub.delegate = folderFiller
+            submenu(menu, sub)
+        }
+        let pages = library.pages(in: folder)
+        addPages(Array(pages.prefix(200)), to: menu)
+        if pages.count > 200 { add(menu, "Nog \(pages.count - 200) in Beheer bladwijzers", #selector(showBookmarks(_:)), target: self) }
+    }
+
+    fileprivate func fillFolder(_ menu: FolderMenu) {
+        menu.removeAllItems()
+        fill(menu, folder: menu.path)
+        if menu.items.isEmpty { add(menu, "Leeg", nil) }
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         if menu === engineMenu {
@@ -362,8 +392,9 @@ extension AppDelegate: NSMenuDelegate {
             }
         } else if menu === bookmarkMenu {
             add(menu, "Voeg bladwijzer toe", #selector(BrowserWindow.toggleBookmark(_:)), "d")
+            add(menu, "Beheer bladwijzers", #selector(showBookmarks(_:)), "b", [.command, .option], target: self)
             menu.addItem(.separator())
-            addPages(Store.shared.bookmarks, to: menu)
+            fill(menu, folder: "")
         } else if menu === historyMenu {
             add(menu, "Vorige pagina", #selector(BrowserWindow.goBackPage(_:)), "[")
             add(menu, "Volgende pagina", #selector(BrowserWindow.goForwardPage(_:)), "]")
@@ -371,4 +402,18 @@ extension AppDelegate: NSMenuDelegate {
             addPages(Array(Store.shared.history.prefix(30)), to: menu)
         }
     }
+}
+
+final class FolderMenu: NSMenu { var path = "" }
+
+@MainActor
+private final class FolderFiller: NSObject, NSMenuDelegate {
+    private unowned let app: AppDelegate
+    init(app: AppDelegate) { self.app = app }
+
+    func menuNeedsUpdate(_ menu: NSMenu) { if let menu = menu as? FolderMenu { app.fillFolder(menu) } }
+
+    /// In deze submenu's staan geen sneltoetsen, dus macOS hoeft ze daar niet voor op te bouwen.
+    func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
+                              action: UnsafeMutablePointer<Selector?>) -> Bool { false }
 }

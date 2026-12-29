@@ -13,7 +13,10 @@ struct SavedTab: Codable {
 final class Store {
     static let shared = Store()
 
-    private(set) var bookmarks: [SavedPage] = []
+    var library = BookmarkLibrary() {
+        didSet { if library != oldValue { saveLibrary() } }
+    }
+    var bookmarks: [SavedPage] { library.pages }
     private(set) var history: [SavedPage] = []
     let folder: URL
 
@@ -23,13 +26,29 @@ final class Store {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // Alleen jij kunt bij je geschiedenis, tabs en extensies.
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-        bookmarks = read("bladwijzers.json")
+        library = readLibrary()
         history = read("geschiedenis.json")
     }
 
     private func read(_ name: String) -> [SavedPage] {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)) else { return [] }
         return (try? JSONDecoder().decode([SavedPage].self, from: data)) ?? []
+    }
+
+    private func readLibrary() -> BookmarkLibrary {
+        let file = folder.appendingPathComponent("bladwijzers.json")
+        guard let data = try? Data(contentsOf: file) else { return BookmarkLibrary() }
+        if let library = try? JSONDecoder().decode(BookmarkLibrary.self, from: data) { return library }
+        // Tot en met versie 0.8 was het een gewone lijst zonder mappen.
+        if let pages = try? JSONDecoder().decode([SavedPage].self, from: data) { return BookmarkLibrary(pages: pages, folders: []) }
+        // Onleesbaar: apart zetten in plaats van overschrijven.
+        try? FileManager.default.moveItem(at: file, to: folder.appendingPathComponent("bladwijzers-onleesbaar-\(Int(Date().timeIntervalSince1970)).json"))
+        return BookmarkLibrary()
+    }
+
+    private func saveLibrary() {
+        guard let data = try? JSONEncoder().encode(library) else { return }
+        try? data.write(to: folder.appendingPathComponent("bladwijzers.json"), options: .atomic)
     }
 
     private func write(_ pages: [SavedPage], _ name: String) {
@@ -74,15 +93,14 @@ final class Store {
         set { UserDefaults.standard.set(newValue, forKey: "zijbalk") }
     }
 
-    func isBookmarked(_ url: String) -> Bool { bookmarks.contains { $0.url == url } }
+    func isBookmarked(_ url: String) -> Bool { library.contains(url) }
 
     func toggleBookmark(title: String, url: String) {
         if isBookmarked(url) {
-            bookmarks.removeAll { $0.url == url }
+            library.remove([url])
         } else {
-            bookmarks.append(SavedPage(title: title, url: url, date: Date()))
+            library.add(title: title, url: url)
         }
-        write(bookmarks, "bladwijzers.json")
     }
 
     func recordVisit(title: String, url: String) {
