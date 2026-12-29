@@ -53,6 +53,6 @@ Dune vraagt toestemming per site en een akkoord bij knoppen die het herkent als 
 
 ## Test
 
-    swiftc -parse-as-library Sources/Logic.swift Sources/FilterList.swift Sources/Safety.swift Sources/Bookmarks.swift Tests/*.swift -o /tmp/dune-test && /tmp/dune-test
+    swiftc -parse-as-library Sources/Logic.swift Sources/FilterList.swift Sources/Safety.swift Sources/Bookmarks.swift Sources/Suggest.swift Tests/*.swift -o /tmp/dune-test && /tmp/dune-test
 
 Op GitHub bouwt `.github/workflows/bouw.yml` de app bij elke push op een echte Mac. In een privérepo kost dat Actions-minuten.

@@ -132,6 +132,9 @@ final class Tab: NSObject {
         let controller = WKUserContentController()
         controller.addUserScript(WKUserScript(source: Passwords.watch, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         controller.add(LoginWatcher(tab: self), contentWorld: .defaultClient, name: "duneLogin")
+        // Onthoudt dat je iets typte, zodat een tabblad met een half bericht niet gaat slapen.
+        controller.addUserScript(WKUserScript(source: "addEventListener('input', (e) => { if (e.isTrusted && !(e.composedPath()[0].type === 'search')) window.__duneTyped = true; }, true);",
+                                              injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         if !isPanel {
             controller.addUserScript(WKUserScript(source: AdGaps.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
             controller.addScriptMessageHandler(AdGapHandler(tab: self), contentWorld: .defaultClient, name: "duneAds")

@@ -284,7 +284,8 @@ final class BrowserWindow: NSWindowController {
         for (i, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let button = window.standardWindowButton(kind), let holder = button.superview else { continue }
             let top = (Self.barHeight - button.frame.height) / 2
-            button.setFrameOrigin(NSPoint(x: 16 + CGFloat(i) * 20, y: holder.isFlipped ? top : holder.bounds.height - top - button.frame.height))
+            let place = NSPoint(x: 16 + CGFloat(i) * 20, y: holder.isFlipped ? top : holder.bounds.height - top - button.frame.height)
+            if button.frame.origin != place { button.setFrameOrigin(place) }
         }
     }
 
@@ -855,6 +856,8 @@ extension BrowserWindow: NSWindowDelegate {
         placeWindowButtons()
         fitPanels()
     }
+    // macOS zet de knoppen bij het tekenen soms terug; dit kost niets als ze al goed staan.
+    func windowDidUpdate(_ notification: Notification) { placeWindowButtons() }
     func windowDidExitFullScreen(_ notification: Notification) { placeWindowButtons() }
     func windowDidResignKey(_ notification: Notification) { placeWindowButtons() }
 

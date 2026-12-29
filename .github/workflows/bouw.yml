@@ -22,6 +22,14 @@ jobs:
           open -a "$PWD/build/Dune.app" https://www.nu.nl/ && sleep 15
           foto twee
           grep -q example.com "$sessie"; grep -q nu.nl "$sessie"
+          toets() { osascript -e 'tell application "Dune" to activate' -e "tell application \"System Events\" to $1" || true; sleep "${2:-2}"; }
+          toets 'keystroke "l" using command down' 1; toets 'keystroke "wiki"' 3; foto zoek
+          toets 'key code 125' 1; toets 'key code 36' 5; foto gekozen
+          toets 'keystroke "y" using command down' 4; foto geschiedenis; toets 'keystroke "w" using command down'
+          toets 'keystroke "k" using {command down, option down}' 4; foto agenda; toets 'key code 53'
+          toets 'keystroke "l" using {command down, option down}' 3; foto downloads; toets 'key code 53'
+          toets 'keystroke "n" using {command down, shift down}' 4; foto prive; toets 'keystroke "w" using command down'
+          pgrep -x Dune
           pkill -x Dune; sleep 2; ! pgrep -x Dune
           ls ~/Library/Logs/DiagnosticReports | grep -i dune && exit 1 || true
       - name: Bijwerken vervangt de app en ruimt de oude op
