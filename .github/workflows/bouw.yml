@@ -44,6 +44,15 @@ jobs:
           toets 'keystroke "n" using {command down, shift down}' 4; foto prive; toets 'keystroke "w" using command down'
           toets 'keystroke "b" using {command down, option down}' 4; foto bladwijzers; toets 'keystroke "w" using command down'
           open -a "$PWD/build/Dune.app" https://paypa1.com/ && sleep 5; foto nep
+          # Claude vraagt toegang, krijgt die, en opent dan pas de site.
+          pkill -x Dune; sleep 2; defaults write nl.nielshendriks.dune claude-bediening -bool true
+          open -a "$PWD/build/Dune.app"; sleep 8
+          (printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open_tab","arguments":{"url":"https://www.iana.org/"}}}'; sleep 25) | build/Dune.app/Contents/MacOS/Dune --mcp > /tmp/mcp.txt &
+          sleep 5; foto vraag
+          osascript -e 'tell application "System Events" to tell process "Dune" to click (first button of (entire contents of window 1) whose name is "Altijd")' || osascript -e 'tell application "System Events" to tell process "Dune" to get entire contents of window 1' | tr ',' '\n' | grep -i button | head -20
+          sleep 8; toets 'keystroke "," using {command down, shift down}' 4; foto toegang
+          sleep 10; cat /tmp/mcp.txt; grep -q "Geopend als tab" /tmp/mcp.txt
+          defaults read nl.nielshendriks.dune claude-sites | grep iana
           toets 'keystroke "k" using {command down, option down}' 4; foto agenda; toets 'key code 53'
           pgrep -x Dune
           pkill -x Dune; sleep 2; ! pgrep -x Dune

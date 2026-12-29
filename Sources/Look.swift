@@ -31,6 +31,10 @@ enum Look {
     }
 
     @MainActor static func drawIcon(of tab: Tab, in rect: NSRect) {
+        if tab.isAccessPage {
+            HoverView.drawSymbol("bubble.left.and.bubble.right.fill", in: rect, color: accent, size: rect.height * 0.75)
+            return
+        }
         if let icon = tab.icon {
             let scale = min(rect.width / icon.size.width, rect.height / icon.size.height)
             let size = NSSize(width: icon.size.width * scale, height: icon.size.height * scale)

@@ -31,6 +31,9 @@ final class BrowserWindow: NSWindowController {
     private let findBar = NSStackView()
     private let controlBar = NSStackView()
     private let controlLabel = NSTextField(labelWithString: "")
+    private let askBar = NSStackView()
+    private let askLabel = NSTextField(labelWithString: "")
+    private var askAnswer: ((AccessAnswer) -> Void)?
     private let findField = NSSearchField()
     private let findResult = NSTextField(labelWithString: "")
     private let claudeBox = NSStackView()
@@ -197,12 +200,32 @@ final class BrowserWindow: NSWindowController {
         controlLabel.textColor = Look.text
         controlLabel.font = .systemFont(ofSize: 13, weight: .medium)
         let stop = NSButton(title: "Stop", target: self, action: #selector(stopControl(_:)))
-        for view in [dot, controlLabel, stop] as [NSView] { controlBar.addArrangedSubview(view) }
+        let manage = NSButton(title: "Beheer", target: self, action: #selector(manageAccess(_:)))
+        for view in [dot, controlLabel, manage, stop] as [NSView] { controlBar.addArrangedSubview(view) }
         controlBar.orientation = .horizontal
         controlBar.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 8, right: 0)
         controlBar.isHidden = true
 
-        let right = NSStackView(views: [controlBar, findBar, pageBox])
+        askLabel.font = .systemFont(ofSize: 13)
+        askLabel.textColor = Look.text
+        askLabel.lineBreakMode = .byTruncatingMiddle
+        askLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let badge = NSImageView()
+        badge.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right.fill", accessibilityDescription: "Claude")
+        badge.contentTintColor = Look.accent
+        askBar.addArrangedSubview(badge)
+        askBar.addArrangedSubview(askLabel)
+        for (i, title) in ["Weiger", "Alleen nu", "Altijd"].enumerated() {
+            let button = NSButton(title: title, target: self, action: #selector(answerAccess(_:)))
+            button.tag = i
+            askBar.addArrangedSubview(button)
+        }
+        askBar.orientation = .horizontal
+        askBar.spacing = 8
+        askBar.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 8, right: 0)
+        askBar.isHidden = true
+
+        let right = NSStackView(views: [askBar, controlBar, findBar, pageBox])
         right.orientation = .vertical
         right.alignment = .leading
         right.spacing = 0
@@ -275,6 +298,7 @@ final class BrowserWindow: NSWindowController {
             claudeBar.widthAnchor.constraint(equalTo: claudeBox.widthAnchor, constant: -8),
             claudePage.widthAnchor.constraint(equalTo: claudeBox.widthAnchor, constant: -8),
             pageBox.widthAnchor.constraint(equalTo: right.widthAnchor),
+            askBar.widthAnchor.constraint(lessThanOrEqualTo: right.widthAnchor),
         ])
     }
 
@@ -305,6 +329,12 @@ final class BrowserWindow: NSWindowController {
         insert(tab, after: other)
         if shouldSelect { select(tab) }
         return tab
+    }
+
+    func addAccessPage() {
+        let tab = Tab(window: self, url: nil, isAccessPage: true)
+        insert(tab, after: active)
+        select(tab)
     }
 
     private func insert(_ tab: Tab, after other: Tab?) {
@@ -743,8 +773,36 @@ final class BrowserWindow: NSWindowController {
 
     @objc func stopControl(_ sender: Any?) {
         ClaudeControl.shared.disable()
-        showStatus("Claude is gestopt. Aanzetten: Dune > Claude")
+        showStatus("Claude is gestopt. Aanzetten: ⇧⌘,")
     }
+
+    @objc private func manageAccess(_ sender: Any?) { app.showClaudeAccess(sender) }
+
+    enum AccessAnswer: Int { case refuse, once, always }
+
+    /// Een balk boven de pagina in plaats van een venster eroverheen: je kunt gewoon doorwerken en antwoorden wanneer je wilt.
+    func requestAccess(to site: String) async -> AccessAnswer {
+        guard askAnswer == nil, !isClosing else { return .refuse }
+        let text = NSMutableAttributedString(string: "Claude wil ", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Look.text])
+        text.append(NSAttributedString(string: site, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: Look.text]))
+        text.append(NSAttributedString(string: " gebruiken", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Look.text]))
+        askLabel.attributedStringValue = text
+        askLabel.toolTip = "Claude kan dan op \(site) lezen, klikken en typen, met jouw aanmelding."
+        askBar.isHidden = false
+        NSAccessibility.post(element: askBar, notification: .announcementRequested, userInfo: [.announcement: text.string, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        return await withCheckedContinuation { continuation in
+            askAnswer = { continuation.resume(returning: $0) }
+        }
+    }
+
+    func finishAccess(_ answer: AccessAnswer) {
+        guard let reply = askAnswer else { return }
+        askAnswer = nil
+        askBar.isHidden = true
+        reply(answer)
+    }
+
+    @objc private func answerAccess(_ sender: NSButton) { finishAccess(AccessAnswer(rawValue: sender.tag) ?? .refuse) }
 
     private func claudeTab() -> Tab {
         if let claude { return claude }
@@ -890,6 +948,7 @@ extension BrowserWindow: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         guard !isClosing else { return }
         isClosing = true
+        finishAccess(.refuse)
         app.windowWillClose(self)
         for tab in tabs {
             extensions?.didCloseTab(tab, windowIsClosing: true)

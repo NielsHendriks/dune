@@ -30,7 +30,7 @@ final class Tab: NSObject {
 
     /// Een pagina van Dune zelf: startpagina, foutmelding of waarschuwing.
     private struct OwnPage {
-        enum Kind { case start, error, insecure, fake(real: String) }
+        enum Kind { case start, access, error, insecure, fake(real: String) }
         var kind: Kind
         var url: URL?
         /// Alleen knoppen met dit eenmalige getal werken.
@@ -42,6 +42,8 @@ final class Tab: NSObject {
     private var showsOwnPage: Bool { own != nil }
     private var failedURL: URL? { own?.url }
 
+    /// Het tabblad waarin je de toegang van Claude regelt. Heeft een eigen weergave waar geen website in kan laden.
+    private(set) var isAccessPage: Bool
     weak var opener: Tab?
     var lastActive = Date()
     private var sleepState: Any?
@@ -63,7 +65,8 @@ final class Tab: NSObject {
     private(set) var isMobile = false
     private(set) var hasLogin = false
 
-    init(window: BrowserWindow, url: URL?, title: String = "", isPanel: Bool = false) {
+    init(window: BrowserWindow, url: URL?, title: String = "", isPanel: Bool = false, isAccessPage: Bool = false) {
+        self.isAccessPage = isAccessPage
         self.window = window
         Self.count += 1
         number = Self.count
@@ -94,6 +97,7 @@ final class Tab: NSObject {
     private var isForeignBlank: Bool { hasCommitted && !showsOwnPage && committed == nil && opener != nil }
 
     var title: String {
+        if isAccessPage { return "Toegang van Claude" }
         if isForeignBlank || (!hasCommitted && savedURL == nil && opener != nil) { return "Lege pagina" }
         if pageURL == nil { return isPrivate ? "Privé" : "Vandaag" }
         if showsOwnPage { return pageURL?.host ?? "Pagina niet geladen" }
@@ -130,6 +134,10 @@ final class Tab: NSObject {
 
     private func makeContentController() -> WKUserContentController {
         let controller = WKUserContentController()
+        if isAccessPage {
+            controller.addScriptMessageHandler(ClaudeAccessHandler(), contentWorld: .page, name: "access")
+            return controller
+        }
         // In elk frame, want inlogvensters staan vaak in een ingesloten pagina.
         controller.addUserScript(WKUserScript(source: Passwords.noPasskeys, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         controller.addUserScript(WKUserScript(source: Passwords.watch, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
@@ -153,7 +161,7 @@ final class Tab: NSObject {
         configuration.userContentController = makeContentController()
         if let store = window.privateStore {
             configuration.websiteDataStore = store
-        } else if !isPanel {
+        } else if !isPanel, !isAccessPage {
             configuration.webExtensionController = ExtensionManager.shared.controller
         }
         configuration.applicationNameForUserAgent = "Version/18.6 Safari/605.1.15"
@@ -310,10 +318,11 @@ final class Tab: NSObject {
 
     func load(_ url: URL) {
         upgradedFrom = nil
-        if isExtensionPage, webView != nil, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") {
+        if isExtensionPage || isAccessPage, webView != nil, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") {
             // Een pagina van een extensie heeft een eigen weergave, die geen gewone sites kan openen.
             close(keep: true)
             isExtensionPage = false
+            isAccessPage = false
             savedURL = url
             if window.active === self { window.select(self) }
             return
@@ -337,7 +346,9 @@ final class Tab: NSObject {
         savedURL = nil
         icon = nil
         guard let webView else { return }
-        if isPrivate {
+        if isAccessPage {
+            showOwn(OwnPage(kind: .access), ClaudeAccessPage.html)
+        } else if isPrivate {
             showOwn(OwnPage(kind: .start), Pages.start(bookmarks: [], recent: [], isPrivate: true))
         } else {
             webView.load(URLRequest(url: Today.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5))
@@ -510,6 +521,7 @@ extension Tab: WKNavigationDelegate {
             window.addTab(url, select: navigationAction.modifierFlags.contains(.shift), after: self)
             return .cancel
         }
+        if isAccessPage, scheme != "about" { return .cancel }
         if isPanel, navigationAction.navigationType == .linkActivated, navigationAction.targetFrame?.isMainFrame != false, !ClaudePanel.isOwn(url) {
             // In het paneel staat geen adres, dus andere sites openen in een gewoon tabblad.
             window.addTab(url, select: true)

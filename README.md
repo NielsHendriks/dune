@@ -24,6 +24,7 @@ Kies in Dune **Dune > Werk Dune bij…**. Dune haalt dan de nieuwste code op, bo
 | Extensies uit Chrome en Safari | `Sources/Extensions.swift`, `Sources/ExtensionList.swift` |
 | Claude als zijpaneel | `Sources/ClaudePanel.swift` |
 | Bediening door Claude (MCP) | `Sources/ClaudeControl.swift`, `Sources/ControlPolicy.swift`, `Sources/MCP.swift`, `Sources/LocalSocket.swift` |
+| Toegang van Claude beheren | `Sources/ClaudeAccessPage.swift` |
 | Apple Wachtwoorden | `Sources/Passwords.swift` |
 | Webinspecteur | `Sources/Inspector.swift` |
 | Suggesties in de zoekbalk | `Sources/Suggest.swift`, `Sources/SuggestionView.swift` |
@@ -44,9 +45,11 @@ De adblocker haalt EasyList, EasyPrivacy en EasyDutch op bij de makers en verver
 
 ## Claude laten bedienen
 
-1. Kies Dune > Claude > Claude mag Dune bedienen.
-2. Kies Dune > Claude > Voeg Dune toe aan de Claude-app.
+1. Kies Dune > Claude > Beheer toegang (⇧⌘,).
+2. Zet de schakelaar aan en klik op Koppel.
 3. Sluit de Claude-app af met ⌘Q en open hem opnieuw.
+
+In hetzelfde tabblad zie je per site wat Claude mag en wat hij het laatst deed.
 
 De Claude-app start `Dune --mcp`. Dat hulpproces geeft opdrachten door via een besloten bestand (`claude.sock`), niet via een netwerkpoort.
 Dune vraagt toestemming per site en een akkoord bij knoppen die het herkent als kopen, versturen of verwijderen. Die herkenning werkt op naam en is niet waterdicht.

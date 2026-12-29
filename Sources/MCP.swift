@@ -3,7 +3,7 @@
 import Foundation
 
 struct MCPServer {
-    static let notRunning = "Dune is niet open, of de bediening door Claude staat uit. Vraag de gebruiker om Dune te openen en in het menu Dune > Claude te kiezen voor 'Claude mag Dune bedienen'."
+    static let notRunning = "Dune is niet open, of de bediening door Claude staat uit. Vraag de gebruiker om Dune te openen en via Dune > Claude > Beheer toegang de bediening aan te zetten."
 
     /// Voert een opdracht uit in de browser.
     let call: (_ tool: String, _ arguments: [String: Any]) -> [String: Any]

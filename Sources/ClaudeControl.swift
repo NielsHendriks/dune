@@ -19,6 +19,7 @@ final class ClaudeControl {
     private var lastRead: String?
     private var round = 0 // Gaat omhoog bij elke stop, zodat lopende opdrachten ook echt ophouden.
     private var lastActivity = 0
+    private var isAsking = false
 
     var isEnabled: Bool { UserDefaults.standard.bool(forKey: "claude-bediening") }
 
@@ -27,15 +28,20 @@ final class ClaudeControl {
         set { UserDefaults.standard.set(newValue.sorted(), forKey: "claude-sites") }
     }
 
+    /// Sites die je zelf hebt geblokkeerd; Claude vraagt er niet meer naar.
+    private var blockedSites: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "claude-geblokkeerd") ?? []) }
+        set { UserDefaults.standard.set(newValue.sorted(), forKey: "claude-geblokkeerd") }
+    }
+
     var trustedSites: Set<String> { alwaysSites.union(sessionSites) }
 
     func forget(_ site: String) {
         round += 1
         alwaysSites.remove(site)
         sessionSites.remove(site)
+        app?.claudeAccessChanged()
     }
-
-    var hasSites: Bool { !alwaysSites.isEmpty || !sessionSites.isEmpty || !refusedSites.isEmpty }
 
     func start() { if isEnabled { open() } }
 
@@ -63,36 +69,81 @@ final class ClaudeControl {
         lastRead = nil
         UserDefaults.standard.set(false, forKey: "claude-bediening")
         shutDown()
-        app?.windows.forEach { $0.showControl(nil) }
+        app?.windows.forEach { $0.finishAccess(.refuse); $0.showControl(nil) }
+        app?.claudeAccessChanged()
     }
 
-    func enable() {
-        let alert = NSAlert()
-        alert.messageText = "Claude Dune laten bedienen?"
-        alert.informativeText = "Claude kan dan vanuit de Claude-app tabs openen, lezen, klikken en typen, met jouw aanmeldingen.\n\nDune vraagt je eerst per site om toestemming, en opnieuw bij knoppen die het herkent als kopen, versturen of verwijderen. Niet elke knop is te herkennen, dus kijk mee bij belangrijke dingen. Wachtwoorden en privévensters doen niet mee. Je kunt altijd op Stop drukken."
-        alert.addButton(withTitle: "Zet aan")
-        alert.addButton(withTitle: "Annuleer")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+    /// Geeft een melding terug als het niet lukte.
+    func turnOn() -> String? {
         UserDefaults.standard.set(true, forKey: "claude-bediening")
         open()
-        if server == nil {
-            disable()
-            app?.normalWindow?.showStatus("Koppeling starten lukte niet")
+        guard server == nil else { return nil }
+        disable()
+        return "De koppeling starten lukte niet. Sluit Dune af en probeer het opnieuw."
+    }
+
+    // MARK: Overzicht
+
+    enum Level: String { case always, session, never, ask }
+
+    func setLevel(_ level: Level, _ site: String) {
+        guard !site.isEmpty, !ControlPolicy.isForbidden(site) else { return }
+        // Een lopende opdracht op een site die je dichtzet, houdt meteen op.
+        if level != .always, level != .session { round += 1 }
+        alwaysSites.remove(site)
+        blockedSites.remove(site)
+        sessionSites.remove(site)
+        refusedSites.remove(site)
+        switch level {
+        case .always: alwaysSites.insert(site)
+        case .session: sessionSites.insert(site)
+        case .never: blockedSites.insert(site)
+        case .ask: break
         }
+        app?.claudeAccessChanged()
+    }
+
+    private var log: [(time: Date, site: String, text: String)] = []
+
+    private func note(_ text: String, _ site: String) {
+        log.insert((Date(), site, text), at: 0)
+        if log.count > 40 { log.removeLast() }
+        app?.claudeAccessChanged()
+    }
+
+    func overview() -> [String: Any] {
+        var levels: [String: Level] = [:]
+        refusedSites.union(blockedSites).forEach { levels[$0] = .never }
+        sessionSites.forEach { levels[$0] = .session }
+        alwaysSites.forEach { levels[$0] = .always }
+        return ["enabled": isEnabled, "connected": isConnected,
+                "sites": levels.sorted { $0.key < $1.key }.map { ["site": $0.key, "level": $0.value.rawValue] },
+                "log": log.map { ["time": $0.time.timeIntervalSince1970 * 1000, "site": $0.site, "text": $0.text] as [String: Any] }]
+    }
+
+    private static var claudeFolder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Claude", isDirectory: true)
+    }
+
+    private var isConnected: Bool {
+        guard let data = try? Data(contentsOf: Self.claudeFolder.appendingPathComponent("claude_desktop_config.json")),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let servers = root["mcpServers"] as? [String: Any],
+              let own = servers["dune"] as? [String: Any] else { return false }
+        return own["command"] as? String == Bundle.main.executableURL?.path
     }
 
     func forgetSites() {
         round += 1
         alwaysSites = []
+        blockedSites = []
         sessionSites = []
         refusedSites = []
+        app?.claudeAccessChanged()
     }
 
-    /// Zet Dune in de instellingen van de Claude-app, met een reservekopie van het oude bestand.
-    func connectClaudeApp() {
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Claude", isDirectory: true)
-        let file = folder.appendingPathComponent("claude_desktop_config.json")
-        let result = NSAlert()
+    /// Zet Dune in de instellingen van de Claude-app, met een reservekopie van het oude bestand. Geeft de uitslag terug.
+    func connectClaudeApp() -> String {
+        let folder = Self.claudeFolder, file = folder.appendingPathComponent("claude_desktop_config.json")
         do {
             guard FileManager.default.fileExists(atPath: folder.path) else { throw Refusal(text: "De Claude-app is op deze Mac nog niet gebruikt. Installeer en open die eerst.") }
             guard let executable = Bundle.main.executableURL?.path else { throw Refusal(text: "Dune kan zijn eigen plek niet vinden.") }
@@ -100,13 +151,10 @@ final class ClaudeControl {
             let new = try MCPServer.addToConfig(old, executable: executable)
             if let old { try old.write(to: folder.appendingPathComponent("claude_desktop_config.voor-dune.json"), options: .atomic) }
             try new.write(to: file, options: .atomic)
-            result.messageText = "Dune is toegevoegd aan de Claude-app"
-            result.informativeText = "Sluit de Claude-app helemaal af met ⌘Q en open hem opnieuw. Vraag Claude daarna bijvoorbeeld: welke tabs staan open in Dune?"
+            return "Gekoppeld. Sluit de Claude-app helemaal af met ⌘Q en open hem opnieuw."
         } catch {
-            result.messageText = "Toevoegen is niet gelukt"
-            result.informativeText = (error as? Refusal)?.text ?? "Het instellingenbestand van de Claude-app is niet leesbaar. Er is niets aangepast."
+            return (error as? Refusal)?.text ?? "Het instellingenbestand van de Claude-app is niet leesbaar. Er is niets aangepast."
         }
-        result.runModal()
     }
 
     // MARK: Opdrachten
@@ -146,6 +194,7 @@ final class ClaudeControl {
             guard let window = app?.normalWindow ?? app?.openWindow(empty: true) else { throw Refusal(text: "Er is geen venster.") }
             try await permit(url, window, mine)
             try await approveLeaving(to: url, window, mine)
+            note("Opende een tabblad", ControlPolicy.site(url) ?? "")
             let tab = window.addTab(url, select: false)
             let watch = guardVisits(of: tab)
             window.select(tab)
@@ -168,6 +217,7 @@ final class ClaudeControl {
             try await approveLeaving(to: url, tab.window, mine)
             show(tab)
             announce(tab, url)
+            note("Opende een pagina", ControlPolicy.site(url) ?? "")
             let watch = guardVisits(of: tab)
             tab.open()
             tab.load(url)
@@ -179,6 +229,7 @@ final class ClaudeControl {
         }
 
         try await permit(tab.pageURL, tab.window, mine)
+        if let names = Self.stepNames[tool], let site = ControlPolicy.site(tab.pageURL) { note(names, site) }
         guard let site = ControlPolicy.site(tab.pageURL), allTabs.contains(where: { $0 === tab }) else { throw Refusal(text: "Die tab is gesloten.") }
         if tool == "close_tab" {
             tab.window.close(tab)
@@ -281,6 +332,9 @@ final class ClaudeControl {
         try await approve("van \(lastRead) naar dit adres gaan", site, window, mine, detail: url.absoluteString)
     }
 
+    private static let stepNames = ["read_page": "Las de pagina", "screenshot": "Maakte een schermafbeelding", "click": "Klikte op de pagina", "type_text": "Typte tekst",
+                                    "select_option": "Koos een optie", "go_back": "Ging een pagina terug", "close_tab": "Sloot het tabblad"]
+
     private func address(_ arguments: [String: Any]) throws -> URL {
         guard let text = arguments["url"] as? String, let url = URL(string: text), ControlPolicy.site(url) != nil, url.user == nil else {
             throw Refusal(text: "Geef een volledig adres dat begint met https:// of http://.")
@@ -324,16 +378,24 @@ final class ClaudeControl {
         }
         if ControlPolicy.isForbidden(site) { throw Refusal(text: "Deze site bedient Claude nooit.") }
         if allowed(site) { return }
-        if refusedSites.contains(site) { throw Refusal(text: "De gebruiker heeft toegang tot \(site) geweigerd. Vraag het niet opnieuw en zoek geen omweg.") }
+        if refusedSites.contains(site) || blockedSites.contains(site) { throw Refusal(text: "De gebruiker heeft toegang tot \(site) geweigerd. Vraag het niet opnieuw en zoek geen omweg.") }
 
-        let answer = await ask("Mag Claude \(site) gebruiken?", "Claude kan dan op deze site lezen, klikken en typen, met jouw aanmelding.",
-                               ["Weiger", "Sta toe tot ik Dune sluit", "Altijd op deze site"], window)
+        // Eén vraag tegelijk; een tweede opdracht wacht op je antwoord.
+        while isAsking { try? await Task.sleep(nanoseconds: 200_000_000) }
+        try check(mine)
+        if allowed(site) { return }
+        if refusedSites.contains(site) || blockedSites.contains(site) { throw Refusal(text: "De gebruiker heeft toegang tot \(site) geweigerd.") }
+        isAsking = true
+        NSApp.requestUserAttention(.criticalRequest)
+        let answer = await window.requestAccess(to: site)
+        isAsking = false
         try check(mine)
         switch answer {
-        case .alertSecondButtonReturn: sessionSites.insert(site)
-        case .alertThirdButtonReturn: alwaysSites.insert(site)
-        default:
+        case .once: setLevel(.session, site)
+        case .always: setLevel(.always, site)
+        case .refuse:
             refusedSites.insert(site)
+            app?.claudeAccessChanged()
             throw Refusal(text: "De gebruiker heeft toegang tot \(site) geweigerd.")
         }
     }

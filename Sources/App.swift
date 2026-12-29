@@ -275,15 +275,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func togglePasswordClick(_ sender: Any?) { Passwords.opensOnClick.toggle() }
     @objc func openPasswords(_ sender: Any?) { Passwords.openApp() }
 
+    /// Aanzetten gebeurt in het tabblad zelf, waar staat wat het betekent.
     @objc func toggleControl(_ sender: Any?) {
-        if ClaudeControl.shared.isEnabled { ClaudeControl.shared.disable() } else { ClaudeControl.shared.enable() }
+        if ClaudeControl.shared.isEnabled { ClaudeControl.shared.disable() } else { showClaudeAccess(sender) }
     }
 
-    @objc func connectClaudeApp(_ sender: Any?) { ClaudeControl.shared.connectClaudeApp() }
+    private var accessTabs: [Tab] { normalWindows.flatMap { $0.tabs }.filter { $0.isAccessPage } }
 
-    @objc func forgetClaudeSites(_ sender: Any?) {
-        ClaudeControl.shared.forgetSites()
-        currentWindow?.showStatus("Claude moet weer per site vragen")
+    @objc func showClaudeAccess(_ sender: Any?) {
+        let window: BrowserWindow
+        if let tab = accessTabs.first {
+            window = tab.window
+            window.select(tab)
+        } else {
+            window = mainWindow()
+            window.addAccessPage()
+        }
+        window.window?.makeKeyAndOrderFront(nil)
+    }
+
+    func claudeAccessChanged() {
+        accessTabs.forEach { $0.webView?.evaluateJavaScript("window.refresh && window.refresh()", completionHandler: nil) }
     }
 
     @objc func toggleAdBlocker(_ sender: Any?) { AdBlocker.shared.isEnabled.toggle() }
@@ -367,9 +379,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(appMenu, "Werk Dune bij…", #selector(updateDune(_:)), target: self)
         add(appMenu, "Maak Dune je standaardbrowser…", #selector(makeDefaultBrowser(_:)), target: self)
         appMenu.addItem(.separator())
+        add(claudeMenu, "Beheer toegang", #selector(showClaudeAccess(_:)), ",", [.command, .shift], target: self)
         add(claudeMenu, "Claude mag Dune bedienen", #selector(toggleControl(_:)), target: self)
-        add(claudeMenu, "Voeg Dune toe aan de Claude-app…", #selector(connectClaudeApp(_:)), target: self)
-        add(claudeMenu, "Trek toegang tot alle sites in", #selector(forgetClaudeSites(_:)), target: self)
         submenu(appMenu, claudeMenu)
         submenu(appMenu, engineMenu)
         submenu(appMenu, sitesMenu)
@@ -491,7 +502,6 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(toggleAdBlocker(_:)): item.state = AdBlocker.shared.isEnabled ? .on : .off
         case #selector(togglePasswordClick(_:)): item.state = Passwords.opensOnClick ? .on : .off
         case #selector(toggleControl(_:)): item.state = ClaudeControl.shared.isEnabled ? .on : .off
-        case #selector(forgetClaudeSites(_:)): return ClaudeControl.shared.hasSites
         case #selector(makeDefaultBrowser(_:)):
             let isDefault = isDefaultBrowser
             item.title = isDefault ? "Dune is je standaardbrowser" : "Maak Dune je standaardbrowser…"
