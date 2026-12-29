@@ -880,7 +880,7 @@ extension BrowserWindow: NSWindowDelegate {
 
 // MARK: Adresbalk aanvullen
 
-extension BrowserWindow: NSTextFieldDelegate {
+extension BrowserWindow: NSSearchFieldDelegate {
     func controlTextDidBeginEditing(_ notification: Notification) { previousTyped = "" }
 
     func controlTextDidEndEditing(_ notification: Notification) {
