@@ -52,6 +52,23 @@ enum Look {
     }
 }
 
+/// Zet de inhoud van een venstertje in een vak met rondom dezelfde kantlijn. De eigen marge van een stapel
+/// (edgeInsets) wijkt voor brede tekst, deze niet.
+extension NSStackView {
+    func padded(_ space: CGFloat = 16) -> NSView {
+        let box = NSView()
+        translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(self)
+        NSLayoutConstraint.activate([
+            topAnchor.constraint(equalTo: box.topAnchor, constant: space),
+            bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -space),
+            leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: space),
+            trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -space),
+        ])
+        return box
+    }
+}
+
 /// Vlak met een kleur die meegaat met licht en donker.
 final class ColorView: NSView {
     var color: NSColor { didSet { needsDisplay = true } }

@@ -143,8 +143,7 @@ final class DownloadListController: NSViewController {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
-        view = stack
+        view = stack.padded()
         refresh()
     }
 

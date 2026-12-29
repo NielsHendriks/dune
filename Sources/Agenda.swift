@@ -38,9 +38,8 @@ final class AgendaController: NSViewController {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        stack.widthAnchor.constraint(equalToConstant: Self.width + 32).isActive = true
-        view = stack
+        stack.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
+        view = stack.padded()
         fill([label("Agenda laden…", color: .secondaryLabelColor)])
         Task { [weak self] in
             let answer = await Agenda.shared.load()

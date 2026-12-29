@@ -70,8 +70,7 @@ final class SitePanelController: NSViewController {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
-        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        view = stack
+        view = stack.padded()
         fill()
     }
 
