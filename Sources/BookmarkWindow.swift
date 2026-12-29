@@ -130,7 +130,9 @@ final class BookmarkWindow: NSWindowController {
     }
 
     private func open(_ urls: [String]) async {
-        guard await urls.count < 15 || confirm("\(urls.count) tabbladen openen?") else { return }
+        if urls.count >= 15 {
+            guard await confirm("\(urls.count) tabbladen openen?") else { return }
+        }
         let target = app.mainWindow()
         for (i, url) in urls.compactMap({ URL(string: $0) }).enumerated() { target.addTab(url, select: i == 0) }
         target.window?.makeKeyAndOrderFront(nil)
