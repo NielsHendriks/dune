@@ -84,6 +84,14 @@ enum Address {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
+    /// De sitenaam voor in de zoekbalk, met de poort erbij als die afwijkt.
+    static func shown(_ url: String) -> String {
+        guard let parts = URL(string: url), parts.host != nil else { return url }
+        let usual = parts.scheme == "https" ? 443 : 80
+        guard let port = parts.port, port != usual else { return shortHost(url) }
+        return shortHost(url) + ":\(port)"
+    }
+
     /// Vult een half getypt adres aan met een site die je kent, bijvoorbeeld "pom" wordt "pom-amsterdam.nl".
     static func complete(_ typed: String, from pages: [SavedPage]) -> String? {
         let t = typed.lowercased()

@@ -95,9 +95,9 @@ final class IconStore {
     }
 
     private func download(_ url: URL) async -> Data? {
-        if url.scheme == "data" { return try? Data(contentsOf: url) }
+        if url.scheme == "data" { return url.absoluteString.utf8.count < 700_000 ? try? Data(contentsOf: url) : nil }
         guard url.scheme == "http" || url.scheme == "https", let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200, Favicon.looksLikeImage(data) else { return nil }
+              (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 500_000, Favicon.looksLikeImage(data) else { return nil }
         return data
     }
 

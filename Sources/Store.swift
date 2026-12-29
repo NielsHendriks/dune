@@ -9,12 +9,25 @@ struct SavedTab: Codable {
     var isActive: Bool
 }
 
+/// Alle gewone vensters met hun tabbladen.
+struct SavedSession: Codable {
+    var windows: [[SavedTab]]
+}
+
 @MainActor
 final class Store {
     static let shared = Store()
 
+    var onProblem: ((String) -> Void)?
+    /// Hosts uit je bladwijzers, zodat de nepsite-controle niet bij elke pagina alles hoeft te lezen.
+    private(set) var bookmarkHosts: [String] = []
+    private var mayWriteLibrary = true
     var library = BookmarkLibrary() {
-        didSet { if library != oldValue { saveLibrary() } }
+        didSet {
+            guard library != oldValue else { return }
+            updateHosts()
+            saveLibrary()
+        }
     }
     var bookmarks: [SavedPage] { library.pages }
     private(set) var history: [SavedPage] = []
@@ -27,6 +40,7 @@ final class Store {
         // Alleen jij kunt bij je geschiedenis, tabs en extensies.
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         library = readLibrary()
+        updateHosts()
         history = read("geschiedenis.json")
     }
 
@@ -37,7 +51,12 @@ final class Store {
 
     private func readLibrary() -> BookmarkLibrary {
         let file = folder.appendingPathComponent("bladwijzers.json")
-        guard let data = try? Data(contentsOf: file) else { return BookmarkLibrary() }
+        guard FileManager.default.fileExists(atPath: file.path) else { return BookmarkLibrary() }
+        guard let data = try? Data(contentsOf: file) else {
+            // Het bestand is er wel. Niet overschrijven met een lege lijst.
+            mayWriteLibrary = false
+            return BookmarkLibrary()
+        }
         if let library = try? JSONDecoder().decode(BookmarkLibrary.self, from: data) { return library }
         // Tot en met versie 0.8 was het een gewone lijst zonder mappen.
         if let pages = try? JSONDecoder().decode([SavedPage].self, from: data) { return BookmarkLibrary(pages: pages, folders: []) }
@@ -46,14 +65,50 @@ final class Store {
         return BookmarkLibrary()
     }
 
+    private func updateHosts() { bookmarkHosts = Array(Set(library.pages.compactMap { URL(string: $0.url)?.host?.lowercased() })) }
+
     private func saveLibrary() {
-        guard let data = try? JSONEncoder().encode(library) else { return }
-        try? data.write(to: folder.appendingPathComponent("bladwijzers.json"), options: .atomic)
+        guard mayWriteLibrary else { onProblem?("Je bladwijzers zijn niet te lezen, dus deze wijziging is niet bewaard"); return }
+        do { try JSONEncoder().encode(library).write(to: folder.appendingPathComponent("bladwijzers.json"), options: .atomic) }
+        catch { onProblem?("Bladwijzers bewaren is niet gelukt: \(error.localizedDescription)") }
     }
 
-    private func write(_ pages: [SavedPage], _ name: String) {
-        guard let data = try? JSONEncoder().encode(pages) else { return }
-        try? data.write(to: folder.appendingPathComponent(name), options: .atomic)
+    /// Bewaart de stand van voor een import, voor de zekerheid.
+    func backUpLibrary() {
+        guard let data = try? JSONEncoder().encode(library) else { return }
+        try? data.write(to: folder.appendingPathComponent("bladwijzers.vorige.json"), options: .atomic)
+    }
+
+    // MARK: Wegschrijven op de achtergrond
+
+    private let disk = DispatchQueue(label: "dune.opslag", qos: .utility)
+    private var historyWaits = false
+
+    private func write<T: Encodable>(_ value: T, _ name: String) {
+        let file = folder.appendingPathComponent(name)
+        nonisolated(unsafe) let value = value
+        disk.async {
+            guard let data = try? JSONEncoder().encode(value) else { return }
+            try? data.write(to: file, options: .atomic)
+        }
+    }
+
+    private func historyChanged() {
+        guard !historyWaits else { return }
+        historyWaits = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.writeHistory() }
+    }
+
+    private func writeHistory() {
+        guard historyWaits else { return }
+        historyWaits = false
+        write(history, "geschiedenis.json")
+    }
+
+    /// Bij het afsluiten: alles wat nog wacht nu wegschrijven.
+    func flush() {
+        writeHistory()
+        disk.sync {}
     }
 
     var engine: SearchEngine {
@@ -62,15 +117,25 @@ final class Store {
     }
 
     /// Tabs van de vorige keer. Ze laden pas als je ze aanklikt, zodat de browser snel start.
-    var session: [SavedTab] {
+    var session: SavedSession {
         get {
-            guard let data = try? Data(contentsOf: folder.appendingPathComponent("sessie.json")) else { return [] }
-            return (try? JSONDecoder().decode([SavedTab].self, from: data)) ?? []
+            disk.sync {}
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent("sessie.json")) else { return SavedSession(windows: []) }
+            if let session = try? JSONDecoder().decode(SavedSession.self, from: data) { return session }
+            // Tot en met versie 0.9 was het één lijst met tabs.
+            return SavedSession(windows: (try? JSONDecoder().decode([SavedTab].self, from: data)).map { [$0] } ?? [])
         }
-        set {
-            guard let data = try? JSONEncoder().encode(newValue) else { return }
-            try? data.write(to: folder.appendingPathComponent("sessie.json"), options: .atomic)
-        }
+        set { write(newValue, "sessie.json") }
+    }
+
+    var asksEngine: Bool {
+        get { UserDefaults.standard.object(forKey: "zoeksuggesties") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "zoeksuggesties") }
+    }
+
+    var sleepsTabs: Bool {
+        get { UserDefaults.standard.object(forKey: "tabs-slapen") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "tabs-slapen") }
     }
 
     var pinsAsTiles: Bool {
@@ -106,13 +171,19 @@ final class Store {
     func recordVisit(title: String, url: String) {
         history.removeAll { $0.url == url }
         history.insert(SavedPage(title: title, url: url, date: Date()), at: 0)
-        if history.count > 2000 { history.removeLast(history.count - 2000) }
-        write(history, "geschiedenis.json")
+        if history.count > 5000 { history.removeLast(history.count - 5000) }
+        historyChanged()
     }
 
-    func clearHistory() {
-        history = []
-        write(history, "geschiedenis.json")
+    func removeHistory(urls: Set<String>) { removeHistory { urls.contains($0.url) } }
+    func removeHistory(since date: Date) { removeHistory { $0.date >= date } }
+    func clearHistory() { removeHistory { _ in true } }
+
+    /// Gewist is gewist, dus meteen ook van de schijf.
+    private func removeHistory(where test: (SavedPage) -> Bool) {
+        history.removeAll(where: test)
+        historyWaits = true
+        writeHistory()
     }
 }
 

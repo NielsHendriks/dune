@@ -292,6 +292,14 @@ final class Tab: NSObject {
     // MARK: Laden
 
     func load(_ url: URL) {
+        if isExtensionPage, webView != nil, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") {
+            // Een pagina van een extensie heeft een eigen weergave, die geen gewone sites kan openen.
+            close(keep: true)
+            isExtensionPage = false
+            savedURL = url
+            if window.active === self { window.select(self) }
+            return
+        }
         savedURL = url
         sleepState = nil
         guard let webView else { return }
@@ -365,7 +373,7 @@ final class Tab: NSObject {
     private func objection(to url: URL, method: String?) -> (() -> Void)? {
         guard !isExtensionPage, !isPanel, let host = url.host?.lowercased(), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         if !Self.fakeAllowed.contains(host),
-           let real = Safety.imitates(host, bookmarks: Store.shared.bookmarks.compactMap { URL(string: $0.url)?.host }) {
+           let real = Safety.imitates(host, bookmarks: Store.shared.bookmarkHosts) {
             return { [weak self] in self?.showFake(url, real: real) }
         }
         guard url.scheme?.lowercased() == "http", method ?? "GET" == "GET", !Safety.isPrivate(host), !Self.insecureAllowed.contains(host) else { return nil }
@@ -551,8 +559,9 @@ extension Tab: WKNavigationDelegate {
         guard !showsOwnPage, let url = webView.url, ["http", "https"].contains(url.scheme ?? ""), !Today.isToday(url), !isPanel else { return }
         if !isPrivate { Store.shared.recordVisit(title: webView.title ?? "", url: url.absoluteString) }
         Task { [weak self] in
-            guard let self, let image = await IconStore.shared.fetch(from: webView, isPrivate: self.isPrivate),
-                  webView.url?.host == url.host else { return }
+            guard let isPrivate = self?.isPrivate, let image = await IconStore.shared.fetch(from: webView, isPrivate: isPrivate),
+                  // Is het tabblad intussen gesloten, dan bestaat het venster misschien ook niet meer.
+                  let self, self.webView === webView, webView.url?.host == url.host else { return }
             self.icon = image
             self.window.tabChanged(self)
         }

@@ -11,6 +11,8 @@ struct InstalledExtension: Codable, Equatable {
     var chromeID: String?
     /// Een update die je hebt geweigerd omdat hij meer rechten vroeg.
     var refusedVersion: String?
+    /// Rechten en sites die je hebt goedgekeurd.
+    var rights: [String]?
 }
 
 enum ExtensionError: LocalizedError {
@@ -68,18 +70,29 @@ final class ExtensionManager: NSObject {
     private func load(_ item: InstalledExtension) async {
         guard contexts[item.id] == nil else { return }
         do {
-            let context = WKWebExtensionContext(for: try await read(item.path))
+            let found = try await read(item.path)
+            // Tijdens het lezen kan de extensie zijn uitgezet of verwijderd.
+            guard let index = installed.firstIndex(where: { $0.id == item.id }), installed[index].isEnabled, contexts[item.id] == nil else { return }
+            let context = WKWebExtensionContext(for: found)
             context.uniqueIdentifier = item.id
             context.isInspectable = true
-            // De rechten zijn bij het toevoegen getoond en goedgekeurd.
-            for permission in context.webExtension.requestedPermissions { context.setPermissionStatus(.grantedExplicitly, for: permission) }
-            for pattern in context.webExtension.allRequestedMatchPatterns { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+            // Alleen wat je bij het toevoegen hebt goedgekeurd. Een Safari-extensie kan buiten Dune om zijn vernieuwd.
+            let approved = Set(installed[index].rights ?? Self.rights(of: found))
+            if installed[index].rights == nil { installed[index].rights = approved.sorted(); save() }
+            for permission in found.requestedPermissions where approved.contains(permission.rawValue) { context.setPermissionStatus(.grantedExplicitly, for: permission) }
+            for pattern in found.allRequestedMatchPatterns where approved.contains(pattern.string) { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+            // Je startpagina met agenda en taken is voor geen enkele extensie.
+            if let today = try? WKWebExtension.MatchPattern(string: "http://127.0.0.1/*") { context.setPermissionStatus(.deniedExplicitly, for: today) }
             try controller.load(context)
             contexts[item.id] = context
             problems[item.id] = nil
         } catch {
             problems[item.id] = error.localizedDescription
         }
+    }
+
+    private static func rights(of webExtension: WKWebExtension) -> [String] {
+        (webExtension.requestedPermissions.map { $0.rawValue } + webExtension.allRequestedMatchPatterns.map { $0.string }).sorted()
     }
 
     func setEnabled(_ enabled: Bool, _ item: InstalledExtension) async {
@@ -108,7 +121,7 @@ final class ExtensionManager: NSObject {
             throw ExtensionError.message("Dit is geen link uit de Chrome Web Store.")
         }
         let (data, response) = try await URLSession.shared.data(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200, let zip = ExtensionPackage.zip(from: data) else {
+        guard Self.isFromGoogle(response), let zip = ExtensionPackage.zip(from: data) else {
             throw ExtensionError.message("De Chrome Web Store gaf geen extensie terug.")
         }
         try await install(folder: unpack(zip), source: "Uit de Chrome Web Store", chromeID: id)
@@ -151,6 +164,11 @@ final class ExtensionManager: NSObject {
         return url
     }
 
+    private static func isFromGoogle(_ response: URLResponse) -> Bool {
+        guard (response as? HTTPURLResponse)?.statusCode == 200, let url = response.url, url.scheme == "https", let host = url.host?.lowercased() else { return false }
+        return host.hasSuffix(".google.com") || host.hasSuffix(".googleusercontent.com")
+    }
+
     private func unpack(_ zip: Data) throws -> URL {
         let work = try temporaryFolder()
         let file = work.appendingPathComponent("extensie.zip")
@@ -162,7 +180,15 @@ final class ExtensionManager: NSObject {
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { throw ExtensionError.message("Het uitpakken is mislukt.") }
+        try refuseLinks(in: target)
         return target
+    }
+
+    /// Een verwijzing in het pakket kan naar je eigen bestanden wijzen.
+    private func refuseLinks(in root: URL) throws {
+        for case let file as URL in FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isSymbolicLinkKey]) ?? FileManager.DirectoryEnumerator() {
+            if try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true { throw ExtensionError.message("In dit pakket zitten verwijzingen naar andere bestanden. Dat is niet veilig.") }
+        }
     }
 
     private func install(folder source: URL, source label: String, chromeID: String?) async throws {
@@ -211,7 +237,8 @@ final class ExtensionManager: NSObject {
             text = "De extensie krijgt toegang tot: " + sites.prefix(6).joined(separator: ", ")
             text += sites.count > 6 ? " en \(sites.count - 6) andere." : "."
         }
-        if !permissions.isEmpty { text += "\n\nRechten: " + permissions.joined(separator: ", ") + "." }
+        let plain = Safety.explain(permissions)
+        if !plain.isEmpty { text += "\n\nVerder kan ze: " + plain.joined(separator: ", ") + "." }
 
         let gaps = missing(at: path)
         if !gaps.essential.isEmpty {
@@ -225,12 +252,12 @@ final class ExtensionManager: NSObject {
         alert.informativeText = text
         alert.addButton(withTitle: "Voeg toe")
         alert.addButton(withTitle: "Annuleer")
-        guard alert.runModal() == .alertFirstButtonReturn else { throw CancellationError() }
+        guard await show(alert) == .alertFirstButtonReturn else { throw CancellationError() }
 
         // Dezelfde extensie opnieuw toevoegen vervangt de oude en houdt haar gegevens.
         let old = installed.first { ($0.chromeID != nil && $0.chromeID == chromeID) || $0.path == path }
         if let old { await remove(old) }
-        let item = InstalledExtension(id: old?.id ?? UUID().uuidString, name: name, source: source, path: path, isEnabled: true, chromeID: chromeID)
+        let item = InstalledExtension(id: old?.id ?? UUID().uuidString, name: name, source: source, path: path, isEnabled: true, chromeID: chromeID, rights: Self.rights(of: webExtension))
         installed.append(item)
         save()
         await load(item)
@@ -267,7 +294,7 @@ final class ExtensionManager: NSObject {
               force || item.refusedVersion != offered, let url = ExtensionPackage.downloadURL(id: id) else { return false }
 
         let (data, response) = try await URLSession.shared.data(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200, let zip = ExtensionPackage.zip(from: data) else {
+        guard Self.isFromGoogle(response), let zip = ExtensionPackage.zip(from: data) else {
             throw ExtensionError.message("De Chrome Web Store gaf geen extensie terug.")
         }
         let source = try unpack(zip)
@@ -282,20 +309,27 @@ final class ExtensionManager: NSObject {
         let extraRights = Set(fresh.requestedPermissions.map { $0.rawValue }).subtracting(current.requestedPermissions.map { $0.rawValue })
         let extraSites = Set(fresh.allRequestedMatchPatterns.map { $0.string }).subtracting(current.allRequestedMatchPatterns.map { $0.string })
         let extra = extraRights.sorted() + extraSites.sorted()
-        if !extra.isEmpty, !ask("\(item.name) vraagt meer rechten", "Voor de nieuwe versie wil de extensie er dit bij: \(extra.prefix(8).joined(separator: ", ")). Weiger je, dan blijft de oude versie staan.") {
-            if let index = installed.firstIndex(where: { $0.id == item.id }) { installed[index].refusedVersion = offered; save() }
-            return false
+        // Op de achtergrond nooit een venster over je werk heen; dat komt pas als je zelf op bijwerken klikt.
+        if !extra.isEmpty, !force { return false }
+        if !extra.isEmpty {
+            let list = Safety.explain(extraRights.sorted()) + extraSites.sorted().prefix(6)
+            let ok = await ask("\(item.name) vraagt meer rechten", "Voor de nieuwe versie wil de extensie er dit bij: \(list.joined(separator: ", ")). Weiger je, dan blijft de oude versie staan.")
+            if !ok, let index = installed.firstIndex(where: { $0.id == item.id }) { installed[index].refusedVersion = offered; save() }
+            if !ok { return false }
         }
 
         // Tijdens het ophalen kan de extensie zijn uitgezet of verwijderd.
         guard let index = installed.firstIndex(where: { $0.id == item.id }) else { return false }
         if let context = contexts.removeValue(forKey: item.id) { try? controller.unload(context) }
         installed[index].path = target.path
+        let oldRights = installed[index].rights
+        installed[index].rights = Self.rights(of: fresh)
         if installed[index].isEnabled { await load(installed[index]) }
         guard let now = installed.firstIndex(where: { $0.id == item.id }) else { return false }
         if problems[item.id] != nil, installed[now].isEnabled {
             // De nieuwe versie start niet: terug naar de oude.
             installed[now].path = item.path
+            installed[now].rights = oldRights
             await load(installed[now])
             throw ExtensionError.message("De nieuwe versie start niet.")
         }
@@ -311,13 +345,18 @@ final class ExtensionManager: NSObject {
         contexts.values.contains { $0.performCommand(for: event) }
     }
 
-    private func ask(_ title: String, _ text: String) -> Bool {
+    private func show(_ alert: NSAlert) async -> NSApplication.ModalResponse {
+        guard let host = app?.normalWindow?.window ?? NSApp.keyWindow else { return alert.runModal() }
+        return await alert.beginSheetModal(for: host)
+    }
+
+    private func ask(_ title: String, _ text: String) async -> Bool {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
-        alert.addButton(withTitle: "Sta toe")
         alert.addButton(withTitle: "Weiger")
-        return alert.runModal() == .alertFirstButtonReturn
+        alert.addButton(withTitle: "Sta toe")
+        return await show(alert) == .alertSecondButtonReturn
     }
 }
 
@@ -349,21 +388,21 @@ extension ExtensionManager: WKWebExtensionControllerDelegate {
     func webExtensionController(_ controller: WKWebExtensionController, promptForPermissions permissions: Set<WKWebExtension.Permission>,
                                 in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext) async -> (Set<WKWebExtension.Permission>, Date?) {
         let name = extensionContext.webExtension.displayName ?? "Een extensie"
-        let ok = ask("\(name) vraagt extra rechten", permissions.map { $0.rawValue }.sorted().joined(separator: ", "))
+        let ok = await ask("\(name) vraagt extra rechten", "De extensie wil: " + Safety.explain(permissions.map { $0.rawValue }.sorted()).joined(separator: ", ") + ".")
         return (ok ? permissions : [], nil)
     }
 
     func webExtensionController(_ controller: WKWebExtensionController, promptForPermissionToAccess urls: Set<URL>,
                                 in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext) async -> (Set<URL>, Date?) {
         let name = extensionContext.webExtension.displayName ?? "Een extensie"
-        let ok = ask("\(name) vraagt toegang tot een site", Set(urls.compactMap { $0.host }).sorted().joined(separator: ", "))
+        let ok = await ask("\(name) vraagt toegang tot een site", Set(urls.compactMap { $0.host }).sorted().joined(separator: ", "))
         return (ok ? urls : [], nil)
     }
 
     func webExtensionController(_ controller: WKWebExtensionController, promptForPermissionMatchPatterns matchPatterns: Set<WKWebExtension.MatchPattern>,
                                 in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext) async -> (Set<WKWebExtension.MatchPattern>, Date?) {
         let name = extensionContext.webExtension.displayName ?? "Een extensie"
-        let ok = ask("\(name) vraagt toegang tot sites", matchPatterns.map { $0.string }.sorted().joined(separator: ", "))
+        let ok = await ask("\(name) vraagt toegang tot sites", matchPatterns.map { $0.string }.sorted().joined(separator: ", "))
         return (ok ? matchPatterns : [], nil)
     }
 

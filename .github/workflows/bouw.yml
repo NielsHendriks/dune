@@ -7,7 +7,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          xcrun swiftc -parse-as-library Sources/Logic.swift Sources/FilterList.swift Sources/Safety.swift Sources/Bookmarks.swift Tests/*.swift -o /tmp/test
+          xcrun swiftc -parse-as-library Sources/Logic.swift Sources/FilterList.swift Sources/Safety.swift Sources/Bookmarks.swift Sources/Suggest.swift Tests/*.swift -o /tmp/test
           /tmp/test | tee /tmp/uitslag && grep -q "alles goed" /tmp/uitslag
       - run: bash bouw.sh --alleen-bouwen || { cat build/bouwlog.txt; exit 1; }
       - run: |

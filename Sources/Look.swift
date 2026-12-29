@@ -13,10 +13,11 @@ enum Look {
         NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
     }
 
+    static let privateSide = color(0x3A2A24, 0x3A2A24)
     static let side = color(0xF0EEE6, 0x1F1E1D)
     static let page = color(0xFFFFFF, 0x30302E)
     static let tile = color(0xFAF9F5, 0x2C2B29)
-    static let hover = color(0xE8E5DA, 0x2A2927)
+    static let hover = color(0xE4E1D5, 0x3A3936)
     static let text = color(0x141413, 0xFAF9F5)
     static let soft = color(0x6B6A64, 0xA6A39A)
     static let line = color(0xDEDBD0, 0x3D3D3A)
@@ -74,13 +75,39 @@ final class ColorView: NSView {
     }
 }
 
+/// De achtergrond van het venster. In de bovenste balk kun je het venster slepen en dubbelklikken.
+final class WindowBackground: NSView {
+    private let color: NSColor
+    var barHeight: CGFloat = 0
+
+    init(_ color: NSColor) {
+        self.color = color
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError("Niet in gebruik") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        dirtyRect.fill()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard convert(event.locationInWindow, from: nil).y > bounds.height - barHeight else { return super.mouseDown(with: event) }
+        if event.clickCount == 2 {
+            // Volgt de keuze in Systeeminstellingen.
+            if UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") == "Minimize" { window?.performMiniaturize(nil) } else { window?.performZoom(nil) }
+        } else { window?.performDrag(with: event) }
+    }
+}
+
 /// In rust gecentreerd en alleen de sitenaam; tijdens het typen het volledige adres.
 final class AddressField: NSTextField {
     var fullAddress = "" { didSet { if currentEditor() == nil { showResting() } } }
 
     func showResting() {
         alignment = .center
-        stringValue = fullAddress.isEmpty ? "" : Address.shortHost(fullAddress)
+        stringValue = fullAddress.isEmpty ? "" : Address.shown(fullAddress)
     }
 
     func beginEditingAddress() {
@@ -93,6 +120,13 @@ final class AddressField: NSTextField {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if currentEditor() == nil { beginEditingAddress() } else { super.mouseDown(with: event) }
+        guard currentEditor() == nil else { return super.mouseDown(with: event) }
+        // Slepen verplaatst het venster, gewoon klikken selecteert het adres.
+        let start = event.locationInWindow
+        while let next = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            if next.type == .leftMouseUp { break }
+            if hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y) > 4 { window?.performDrag(with: event); return }
+        }
+        beginEditingAddress()
     }
 }

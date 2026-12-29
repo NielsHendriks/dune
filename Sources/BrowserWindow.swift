@@ -14,7 +14,11 @@ final class BrowserWindow: NSWindowController {
     private static let barHeight: CGFloat = 52
     private let sidebarButton = NSButton(), backButton = NSButton(), forwardButton = NSButton(), reloadButton = NSButton()
     private let shieldButton = NSButton(), starButton = NSButton(), extensionButton = NSButton(), claudeButton = NSButton(), keyButton = NSButton()
-    private let lockIcon = NSImageView()
+    private let downloadButton = NSButton(), agendaButton = NSButton(), lockButton = NSButton()
+    private let privateLabel = NSTextField(labelWithString: "Privé")
+    private let suggestions = SuggestionView()
+    private var suggestTask: Task<Void, Never>?
+    private var engineWords: (typed: String, words: [String]) = ("", [])
     private let addressBox = ColorView(Look.page, radius: 9)
     private let addressField = AddressField()
     private let progress = ColorView(Look.accent, radius: 1)
@@ -53,7 +57,7 @@ final class BrowserWindow: NSWindowController {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.tabbingMode = .disallowed
-        window.backgroundColor = Look.side
+        window.backgroundColor = isPrivate ? Look.privateSide : Look.side
         window.title = isPrivate ? "Privévenster" : "Dune"
         if isPrivate { window.appearance = NSAppearance(named: .darkAqua) }
         sidebar = SidebarView(owner: self)
@@ -90,6 +94,13 @@ final class BrowserWindow: NSWindowController {
 
         setUp(keyButton, "key.fill", "Vul in met Wachtwoorden (⌥⌘P)", #selector(fillPassword(_:)))
         keyButton.isHidden = true
+        setUp(downloadButton, "arrow.down.circle", "Downloads", #selector(showDownloads(_:)))
+        downloadButton.isHidden = true
+        setUp(agendaButton, "calendar", "Agenda (⌥⌘K)", #selector(showAgenda(_:)))
+        setUp(lockButton, "lock.fill", "Rechten van deze site", #selector(showSite(_:)))
+        privateLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        privateLabel.textColor = Look.accent
+        privateLabel.isHidden = !isPrivate
         setUp(claudeButton, "bubble.left.and.bubble.right", "Claude (⌘J)", #selector(toggleClaude(_:)))
 
         addressField.isBordered = false
@@ -111,8 +122,9 @@ final class BrowserWindow: NSWindowController {
         addressField.action = #selector(openAddress(_:))
         addressField.delegate = self
         addressBox.onClick = { [weak self] in self?.focusAddress() }
-        lockIcon.contentTintColor = Look.soft
-        lockIcon.symbolConfiguration = .init(pointSize: 11, weight: .medium)
+        lockButton.symbolConfiguration = .init(pointSize: 11, weight: .medium)
+        addressField.setAccessibilityLabel("Adresbalk")
+        suggestions.onPick = { [weak self] in self?.pick($0) }
 
         statusLabel.textColor = Look.soft
         statusLabel.font = .systemFont(ofSize: 12)
@@ -120,7 +132,7 @@ final class BrowserWindow: NSWindowController {
         statusLabel.isHidden = true
         statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
 
-        for view in [lockIcon, addressField, keyButton, shieldButton, progress] as [NSView] {
+        for view in [lockButton, addressField, keyButton, shieldButton, progress] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addressBox.addSubview(view)
         }
@@ -129,10 +141,9 @@ final class BrowserWindow: NSWindowController {
         NSLayoutConstraint.activate([
             addressBox.heightAnchor.constraint(equalToConstant: 36),
             addressBox.widthAnchor.constraint(greaterThanOrEqualToConstant: 160),
-            lockIcon.leadingAnchor.constraint(equalTo: addressBox.leadingAnchor, constant: 12),
-            lockIcon.centerYAnchor.constraint(equalTo: addressBox.centerYAnchor),
-            lockIcon.widthAnchor.constraint(equalToConstant: 16),
-            addressField.leadingAnchor.constraint(equalTo: lockIcon.trailingAnchor, constant: 8),
+            lockButton.leadingAnchor.constraint(equalTo: addressBox.leadingAnchor, constant: 5),
+            lockButton.centerYAnchor.constraint(equalTo: addressBox.centerYAnchor),
+            addressField.leadingAnchor.constraint(equalTo: lockButton.trailingAnchor, constant: 3),
             addressField.trailingAnchor.constraint(equalTo: keyButton.leadingAnchor, constant: -4),
             keyButton.trailingAnchor.constraint(equalTo: shieldButton.leadingAnchor),
             keyButton.centerYAnchor.constraint(equalTo: addressBox.centerYAnchor),
@@ -145,7 +156,7 @@ final class BrowserWindow: NSWindowController {
             progressWidth,
         ])
 
-        let bar = NSStackView(views: [sidebarButton, backButton, forwardButton, reloadButton, addressBox, statusLabel, starButton, extensionButton, claudeButton])
+        let bar = NSStackView(views: [sidebarButton, backButton, forwardButton, reloadButton, privateLabel, addressBox, statusLabel, downloadButton, starButton, extensionButton, claudeButton])
         bar.orientation = .horizontal
         bar.spacing = 6
         bar.setCustomSpacing(12, after: reloadButton)
@@ -169,6 +180,7 @@ final class BrowserWindow: NSWindowController {
         findField.target = self
         findField.action = #selector(findNext(_:))
         findField.sendsWholeSearchString = true
+        findField.delegate = self
         findField.widthAnchor.constraint(equalToConstant: 240).isActive = true
         findResult.textColor = Look.soft
         let previous = NSButton(title: "Vorige", target: self, action: #selector(findPrevious(_:)))
@@ -220,22 +232,32 @@ final class BrowserWindow: NSWindowController {
         claudeBox.isHidden = true
         claudeHandle.onDrag = { [weak self] delta in self?.resizeClaude(by: delta) }
 
-        let content = ColorView(Look.side)
+        let content = WindowBackground(isPrivate ? Look.privateSide : Look.side)
+        content.barHeight = Self.barHeight
         content.frame = NSRect(x: 0, y: 0, width: 1320, height: 860)
-        for view in [bar, scroll, right, claudeHandle, claudeBox] as [NSView] {
+        for view in [bar, scroll, agendaButton, right, claudeHandle, claudeBox, suggestions] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
         window.contentView = content
+        agendaButton.isHidden = !Store.shared.showsSidebar
         sidebarWidth = scroll.widthAnchor.constraint(equalToConstant: Store.shared.showsSidebar ? 236 : 0)
         claudeWidth = claudeBox.widthAnchor.constraint(equalToConstant: 0)
+        let suggestHeight = suggestions.heightAnchor.constraint(equalToConstant: 0)
+        suggestions.height = suggestHeight
         NSLayoutConstraint.activate([
+            suggestions.topAnchor.constraint(equalTo: addressBox.bottomAnchor, constant: 4),
+            suggestions.leadingAnchor.constraint(equalTo: addressBox.leadingAnchor),
+            suggestions.trailingAnchor.constraint(equalTo: addressBox.trailingAnchor),
+            suggestHeight,
+            agendaButton.leadingAnchor.constraint(equalTo: scroll.leadingAnchor, constant: 4),
+            agendaButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
             bar.topAnchor.constraint(equalTo: content.topAnchor),
             bar.heightAnchor.constraint(equalToConstant: Self.barHeight),
             bar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 86),
             bar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
             scroll.topAnchor.constraint(equalTo: bar.bottomAnchor),
-            scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+            scroll.bottomAnchor.constraint(equalTo: agendaButton.topAnchor, constant: -4),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8),
             sidebarWidth,
             right.topAnchor.constraint(equalTo: bar.bottomAnchor),
@@ -289,12 +311,14 @@ final class BrowserWindow: NSWindowController {
         var index = tab.isPinned ? firstNormal : tabs.count
         if let other, let place = tabs.firstIndex(where: { $0 === other }) { index = max(place + 1, tab.isPinned ? 0 : firstNormal) }
         tabs.insert(tab, at: min(index, tabs.count))
+        app.sessionChanged()
         extensions?.didOpenTab(tab)
         sidebar.rebuild()
     }
 
     func addPopup(_ configuration: WKWebViewConfiguration, from other: Tab) -> WKWebView {
         let tab = Tab(window: self, url: nil)
+        tab.opener = other
         let view = tab.adopt(configuration)
         insert(tab, after: other)
         select(tab)
@@ -313,6 +337,9 @@ final class BrowserWindow: NSWindowController {
     func select(_ tab: Tab) {
         guard tabs.contains(where: { $0 === tab }) else { return }
         let previous = active
+        previous?.lastActive = Date()
+        tab.lastActive = Date()
+        app.sessionChanged()
         let view = tab.open()
         if previous !== tab || tab.host.superview !== pageBox {
             active = tab
@@ -324,8 +351,11 @@ final class BrowserWindow: NSWindowController {
         }
         if let previous { sidebar.refresh(previous) }
         sidebar.refresh(tab)
+        sidebar.reveal(tab)
         refreshBar()
     }
+
+    func isOpener(_ tab: Tab) -> Bool { tabs.contains { $0.opener === tab } }
 
     private func place(_ host: NSView, in box: NSView) {
         host.frame = box.bounds
@@ -347,9 +377,13 @@ final class BrowserWindow: NSWindowController {
             return
         }
         if !isPrivate, let url = tab.pageURL { app.closedURLs.append(url) }
+        app.sessionChanged()
         let normal = tabs.filter { !$0.isPinned && $0 !== tab }
         if active === tab {
-            if normal.isEmpty {
+            // Een inlogvenster dat klaar is, brengt je terug naar de site die het opende.
+            if let opener = tab.opener, tabs.contains(where: { $0 === opener }) {
+                select(opener)
+            } else if normal.isEmpty {
                 if tabs.count == 1 { window?.performClose(nil); return }
                 addTab(nil, select: true)
             } else {
@@ -375,6 +409,7 @@ final class BrowserWindow: NSWindowController {
         tabs.insert(tab, at: tabs.firstIndex { !$0.isPinned } ?? tabs.count)
         extensions?.didMoveTab(tab, from: old, in: self)
         extensions?.didChangeTabProperties([.pinned], for: tab)
+        app.sessionChanged()
         sidebar.rebuild()
     }
 
@@ -383,11 +418,13 @@ final class BrowserWindow: NSWindowController {
         tabs.remove(at: from)
         tabs.insert(tab, at: to)
         extensions?.didMoveTab(tab, from: from, in: self)
+        app.sessionChanged()
         sidebar.rebuild()
     }
 
     func tabChanged(_ tab: Tab) {
         sidebar.refresh(tab)
+        app.sessionChanged()
         if tab === active { refreshBar() }
     }
 
@@ -407,17 +444,18 @@ final class BrowserWindow: NSWindowController {
         progressWidth.constant = max(0, addressBox.bounds.width - 16) * CGFloat(view?.estimatedProgress ?? 0)
 
         let url = active.pageURL, address = url?.absoluteString ?? ""
-        addressField.fullAddress = address
-        lockIcon.isHidden = url == nil
-        let secure = view?.hasOnlySecureContent ?? false
-        lockIcon.image = NSImage(systemSymbolName: secure ? "lock.fill" : "lock.open", accessibilityDescription: secure ? "Versleuteld" : "Niet versleuteld")
-        lockIcon.toolTip = secure ? "Versleutelde verbinding" : "Niet versleuteld"
+        addressField.fullAddress = active.barURL?.absoluteString ?? ""
+        let secure = active.isSecure
+        lockButton.isHidden = url == nil || active.requested != nil
+        lockButton.image = NSImage(systemSymbolName: secure ? "lock.fill" : "lock.open", accessibilityDescription: secure ? "Versleuteld" : "Niet versleuteld")
+        lockButton.contentTintColor = secure ? Look.soft : Look.accent
+        lockButton.toolTip = (secure ? "Versleutelde verbinding" : "Niet versleuteld") + ". Klik voor de rechten van deze site."
 
         let blocks = AdBlocker.shared.blocks(on: url?.host)
         shieldButton.isHidden = url == nil
         shieldButton.image = NSImage(systemSymbolName: blocks ? "shield.lefthalf.filled" : "shield.slash", accessibilityDescription: "Adblocker")
         shieldButton.contentTintColor = blocks ? Look.accent : Look.soft
-        shieldButton.toolTip = blocks ? "Adblocker staat aan. Klik om hem uit te zetten voor deze site." : "Adblocker staat uit voor deze site. Klik om hem aan te zetten."
+        shieldButton.toolTip = blocks ? "Adblocker staat aan. Klik om hem uit te zetten voor deze site; de pagina laadt dan opnieuw." : AdBlocker.shared.isEnabled ? "Adblocker staat uit voor deze site. Klik om hem aan te zetten." : "Adblocker staat overal uit. Klik om hem overal aan te zetten."
 
         keyButton.isHidden = !(active.hasLogin && url != nil)
 
@@ -425,11 +463,26 @@ final class BrowserWindow: NSWindowController {
         starButton.isEnabled = url != nil
         starButton.contentTintColor = marked ? Look.accent : Look.soft
         starButton.image = NSImage(systemSymbolName: marked ? "star.fill" : "star", accessibilityDescription: "Bladwijzer")
-        starButton.toolTip = marked ? "Verwijder bladwijzer" : "Voeg bladwijzer toe"
+        starButton.toolTip = marked ? "Bladwijzer verwijderen of beheren" : "Voeg bladwijzer toe"
         window?.title = active.title
     }
 
+    var isTypingAddress: Bool { addressField.currentEditor() != nil && window?.isKeyWindow == true }
+
     func focusAddress() { addressField.beginEditingAddress() }
+
+    private var lastBusy = false
+
+    func downloadsChanged() {
+        let list = Downloads.shared
+        downloadButton.isHidden = list.items.isEmpty
+        if lastBusy != list.isBusy {
+            lastBusy = list.isBusy
+            downloadButton.image = NSImage(systemSymbolName: list.isBusy ? "arrow.down.circle.fill" : "arrow.down.circle", accessibilityDescription: "Downloads")
+            downloadButton.contentTintColor = list.isBusy ? Look.accent : Look.soft
+        }
+        if let popover, popover.isShown { (popover.contentViewController as? DownloadListController)?.refresh() }
+    }
 
     func showStatus(_ text: String) {
         statusCounter += 1
@@ -446,6 +499,8 @@ final class BrowserWindow: NSWindowController {
     // MARK: Opdrachten
 
     @objc func openAddress(_ sender: Any?) {
+        if let item = suggestions.current { return pick(item) }
+        hideSuggestions()
         guard let active, let url = Address.resolve(addressField.stringValue, engine: Store.shared.engine) else { return }
         window?.makeFirstResponder(active.webView)
         active.load(url)
@@ -466,15 +521,28 @@ final class BrowserWindow: NSWindowController {
 
     @objc func toggleBookmark(_ sender: Any?) {
         guard let active, let url = active.pageURL?.absoluteString else { return }
+        // Een bestaande bladwijzer verdwijnt niet door per ongeluk nog eens te klikken.
+        if Store.shared.isBookmarked(url), !((sender as? NSMenuItem)?.representedObject is String) { return showBookmarkMenu(url) }
         Store.shared.toggleBookmark(title: active.title, url: url)
         app.windows.forEach { $0.refreshBar() }
         app.bookmarksChanged()
         showStatus(Store.shared.isBookmarked(url) ? "Bladwijzer bewaard" : "Bladwijzer verwijderd")
     }
 
+    private func showBookmarkMenu(_ url: String) {
+        let menu = NSMenu()
+        let remove = menu.addItem(withTitle: "Verwijder bladwijzer", action: #selector(toggleBookmark(_:)), keyEquivalent: "")
+        remove.target = self
+        remove.representedObject = url
+        menu.addItem(withTitle: "Beheer bladwijzers", action: #selector(AppDelegate.showBookmarks(_:)), keyEquivalent: "").target = app
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: starButton.isFlipped ? starButton.bounds.height + 6 : -6), in: starButton)
+    }
+
+    @objc func toggleMute(_ sender: Any?) { active?.toggleMute() }
+
     @objc func toggleShield(_ sender: Any?) {
         guard let active, let host = active.pageURL?.host else { return }
-        if !AdBlocker.shared.isEnabled { AdBlocker.shared.isEnabled = true } else { AdBlocker.shared.toggle(host: host) }
+        if !AdBlocker.shared.isEnabled { AdBlocker.shared.isEnabled = true } else { AdBlocker.shared.toggle(host: host, isPrivate: isPrivate) }
         active.reload()
     }
 
@@ -485,9 +553,28 @@ final class BrowserWindow: NSWindowController {
     }
 
     @objc func toggleSidebar(_ sender: Any?) {
-        let show = sidebarWidth.constant == 0
-        Store.shared.showsSidebar = show
-        sidebarWidth.constant = show ? 236 : 0
+        Store.shared.showsSidebar = sidebarWidth.constant == 0
+        fitPanels()
+        if Store.shared.showsSidebar, sidebarWidth.constant == 0 { showStatus("Te smal: maak het venster breder of sluit Claude") }
+    }
+
+    /// Houdt genoeg ruimte voor de pagina: eerst wordt Claude smaller, daarna klapt de zijbalk in.
+    private func fitPanels() {
+        guard let window else { return }
+        let total = window.frame.width - 24, least: CGFloat = 420
+        var side: CGFloat = Store.shared.showsSidebar ? 236 : 0
+        var panel: CGFloat = 0
+        if showsClaude {
+            let wanted = max(300, CGFloat(Store.shared.claudeWidth))
+            panel = min(wanted, max(300, total - side - least))
+            if total - side - panel < least, side > 0 {
+                side = 0
+                panel = min(wanted, max(300, total - least))
+            }
+        }
+        if sidebarWidth.constant != side { sidebarWidth.constant = side }
+        agendaButton.isHidden = side == 0
+        if showsClaude, claudeWidth.constant != panel { claudeWidth.constant = panel }
     }
 
     func tilesChanged() { sidebar.needsLayout = true }
@@ -512,6 +599,7 @@ final class BrowserWindow: NSWindowController {
     private func zoom(_ change: (CGFloat) -> CGFloat) {
         guard let view = active?.webView else { return }
         view.pageZoom = change(view.pageZoom)
+        showStatus("Zoom \(Int((view.pageZoom * 100).rounded()))%")
     }
 
     @objc func toggleMobile(_ sender: Any?) {
@@ -616,6 +704,7 @@ final class BrowserWindow: NSWindowController {
         claudeWidth.constant = show ? CGFloat(Store.shared.claudeWidth) : 0
         claudeButton.contentTintColor = show ? Look.accent : Look.soft
         if !isPrivate { Store.shared.showsClaude = show }
+        fitPanels()
         if show {
             let tab = claudeTab()
             let view = tab.open()
@@ -634,7 +723,7 @@ final class BrowserWindow: NSWindowController {
 
     @objc func stopControl(_ sender: Any?) {
         ClaudeControl.shared.disable()
-        showStatus("Claude is gestopt")
+        showStatus("Claude is gestopt. Aanzetten: Dune > Claude")
     }
 
     private func claudeTab() -> Tab {
@@ -647,8 +736,8 @@ final class BrowserWindow: NSWindowController {
     private func resizeClaude(by delta: CGFloat) {
         guard showsClaude, let window else { return }
         let width = min(max(claudeWidth.constant - delta, 300), max(300, window.frame.width * 0.6))
-        claudeWidth.constant = width
         Store.shared.claudeWidth = Double(width)
+        fitPanels()
     }
 
     @objc func newClaudeChat(_ sender: Any?) { claudeTab().load(ClaudePanel.home) }
@@ -687,17 +776,38 @@ final class BrowserWindow: NSWindowController {
 
     // MARK: Extensies
 
-    @objc func showExtensions(_ sender: Any?) {
-        if let popover, popover.isShown { popover.close(); return }
-        let list = ExtensionListController(window: self)
+    @objc func showExtensions(_ sender: Any?) { togglePopover(ExtensionListController(window: self), at: extensionButton) }
+
+    @objc func showDownloads(_ sender: Any?) {
+        downloadButton.isHidden = false
+        window?.layoutIfNeeded()
+        togglePopover(DownloadListController(), at: downloadButton)
+    }
+
+    @objc func showAgenda(_ sender: Any?) {
+        if agendaButton.isHidden { togglePopover(AgendaController(), at: sidebarButton) } else { togglePopover(AgendaController(), at: agendaButton, edge: .maxY) }
+    }
+
+    @objc func showSite(_ sender: Any?) {
+        guard let active, let url = active.pageURL, url.host != nil else { return }
+        togglePopover(SitePanelController(tab: active, url: url), at: lockButton)
+    }
+
+    private func togglePopover(_ content: NSViewController, at button: NSButton, edge: NSRectEdge = .minY) {
+        if let popover, popover.isShown {
+            popover.close()
+            // Nog een klik op dezelfde knop sluit hem alleen.
+            if let old = popover.contentViewController, type(of: old) == type(of: content) { return }
+        }
         let box = NSPopover()
         box.behavior = .transient
-        box.contentViewController = list
-        box.show(relativeTo: extensionButton.bounds, of: extensionButton, preferredEdge: .minY)
+        box.contentViewController = content
+        box.show(relativeTo: button.bounds, of: button, preferredEdge: edge)
         popover = box
     }
 
-    func closeExtensions() { popover?.close() }
+    func closePopover() { popover?.close() }
+    func closeExtensions() { closePopover() }
 
     func show(_ action: WKWebExtension.Action) {
         closeExtensions()
@@ -711,11 +821,14 @@ extension BrowserWindow: NSMenuItemValidation {
         case #selector(goBackPage(_:)): return active?.webView?.canGoBack ?? false
         case #selector(goForwardPage(_:)): return active?.webView?.canGoForward ?? false
         case #selector(toggleBookmark(_:)):
-            item.title = Store.shared.isBookmarked(active?.pageURL?.absoluteString ?? "") ? "Verwijder bladwijzer" : "Voeg bladwijzer toe"
+            if !(item.representedObject is String) { item.title = Store.shared.isBookmarked(active?.pageURL?.absoluteString ?? "") ? "Bladwijzer verwijderen of beheren" : "Voeg bladwijzer toe" }
             return active?.pageURL != nil
         case #selector(togglePin(_:)):
             item.title = active?.isPinned == true ? "Maak tabblad los" : "Zet tabblad vast"
             return active?.pageURL != nil
+        case #selector(toggleMute(_:)):
+            item.title = active?.isMuted == true ? "Geluid van tabblad aan" : "Demp tabblad"
+            return active?.webView != nil
         case #selector(toggleMobile(_:)):
             item.state = active?.isMobile == true ? .on : .off
             return true
@@ -723,7 +836,7 @@ extension BrowserWindow: NSMenuItemValidation {
             item.title = active?.webView.map(Inspector.isOpen) == true ? "Sluit webinspecteur" : "Toon webinspecteur"
             return active?.webView != nil
         case #selector(toggleSidebar(_:)):
-            item.title = sidebarWidth.constant == 0 ? "Toon tabs" : "Verberg tabs"
+            item.title = sidebarWidth.constant == 0 ? "Toon tabbladen" : "Verberg tabbladen"
             return true
         case #selector(toggleClaude(_:)):
             item.title = showsClaude ? "Verberg Claude" : "Toon Claude"
@@ -737,7 +850,10 @@ extension BrowserWindow: NSMenuItemValidation {
 }
 
 extension BrowserWindow: NSWindowDelegate {
-    func windowDidResize(_ notification: Notification) { placeWindowButtons() }
+    func windowDidResize(_ notification: Notification) {
+        placeWindowButtons()
+        fitPanels()
+    }
     func windowDidExitFullScreen(_ notification: Notification) { placeWindowButtons() }
     func windowDidResignKey(_ notification: Notification) { placeWindowButtons() }
 
@@ -769,33 +885,98 @@ extension BrowserWindow: NSTextFieldDelegate {
 
     func controlTextDidEndEditing(_ notification: Notification) {
         guard (notification.object as? NSTextField) === addressField else { return }
+        hideSuggestions()
         // Pas na dit moment is de bewerking echt afgelopen.
         DispatchQueue.main.async { if self.addressField.currentEditor() == nil { self.addressField.showResting() } }
     }
 
     func controlTextDidChange(_ notification: Notification) {
+        if (notification.object as? NSTextField) === findField { return find(backwards: false) }
         guard (notification.object as? NSTextField) === addressField,
               let editor = addressField.currentEditor() as? NSTextView else { return }
         let typed = addressField.stringValue
+        suggest(for: typed)
         let wasDeleting = typed.count < previousTyped.count && previousTyped.hasPrefix(typed)
         previousTyped = typed
         let length = (typed as NSString).length
         // Niet aanvullen tijdens wissen, bij samengestelde letters of midden in de tekst.
         guard !wasDeleting, !editor.hasMarkedText(), editor.selectedRange().location == length else { return }
         let store = Store.shared
-        guard let full = Address.complete(typed, from: store.bookmarks + store.history) else { return }
+        // Van je geschiedenis alleen het recente deel, zodat typen vlot blijft.
+        let known = isPrivate ? [] : Array(store.history.prefix(600))
+        guard let full = Address.complete(typed, from: known + store.bookmarks.prefix(1500)) else { return }
         let rest = String(full.dropFirst(typed.count))
         editor.string = typed + rest
         editor.setSelectedRange(NSRange(location: length, length: (rest as NSString).length))
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if control === addressField, !suggestions.isHidden, selector == #selector(NSResponder.moveDown(_:)) || selector == #selector(NSResponder.moveUp(_:)) {
+            suggestions.move(selector == #selector(NSResponder.moveDown(_:)) ? 1 : -1)
+            return true
+        }
         guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
         if control === findField { hideFind(nil); return true }
         guard control === addressField else { return false }
+        if !suggestions.isHidden { hideSuggestions(); return true }
         window?.makeFirstResponder(active?.webView)
         return true
     }
+
+    // MARK: Suggesties
+
+    private func hideSuggestions() {
+        suggestTask?.cancel()
+        suggestions.hide()
+    }
+
+    private func pick(_ item: Suggestion) {
+        hideSuggestions()
+        if case .tab(let number) = item.kind, let tab = tabs.first(where: { $0.number == number }) {
+            // Een leeg tabblad waarin je alleen zocht, blijft niet achter.
+            let empty = active.flatMap { $0.pageURL == nil && !$0.isPinned && $0 !== tab ? $0 : nil }
+            select(tab)
+            if let empty { close(empty) }
+            window?.makeFirstResponder(tab.webView)
+            return
+        }
+        let url = item.kind == .query ? Store.shared.engine.url(for: item.value) : URL(string: item.value)
+        guard let url, let active else { return }
+        window?.makeFirstResponder(active.webView)
+        active.load(url)
+    }
+
+    private func suggest(for typed: String) {
+        suggestTask?.cancel()
+        let text = typed.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return suggestions.hide() }
+        let store = Store.shared
+        let open = tabs.filter { $0 !== active }.compactMap { tab in tab.pageURL.map { (number: tab.number, title: tab.title, url: $0.absoluteString) } }
+        let own = Suggest.rank(text, tabs: open, bookmarks: store.bookmarks, history: isPrivate ? [] : store.history, limit: 6)
+        func show(_ words: [String]) {
+            let extra = words.filter { $0.lowercased() != text.lowercased() }.prefix(max(2, 8 - own.count)).prefix(4)
+            suggestions.show(own + extra.map { Suggestion(kind: .query, title: $0, value: $0) })
+        }
+        // Wat de zoekmachine net gaf, blijft staan tot er iets nieuws is, zodat de lijst niet knippert.
+        show(engineWords.words.filter { $0.lowercased().hasPrefix(text.lowercased()) })
+        guard !isPrivate, store.asksEngine, Suggest.mayAskEngine(text), let url = store.engine.suggestURL(for: text) else { return }
+        suggestTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled, let (data, response) = try? await Self.suggestSession.data(from: url), !Task.isCancelled,
+                  (response as? HTTPURLResponse)?.statusCode == 200, let self, self.addressField.currentEditor() != nil else { return }
+            self.engineWords = (text, Suggest.parse(data))
+            show(self.engineWords.words)
+        }
+    }
+
+    /// Zonder cookies, zodat de zoekmachine je suggesties niet aan je account koppelt.
+    private static let suggestSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 3
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        return URLSession(configuration: configuration)
+    }()
 }
 
 // MARK: Wat extensies van een venster mogen weten

@@ -17,6 +17,7 @@ enum Suggest {
 
         func score(_ title: String, _ url: String) -> Double? {
             let name = title.lowercased(), address = url.lowercased()
+            guard words.allSatisfy({ name.contains($0) || address.contains($0) }) else { return nil }
             let site = Address.shortHost(url)
             var total = 0.0
             for word in words {

@@ -198,6 +198,21 @@ enum Safety {
         return (names.sorted().compactMap { essential[$0] }, names.sorted().compactMap { optional[$0] })
     }
 
+    private static let plainRights = [
+        "tabs": "zien welke tabbladen openstaan", "activeTab": "de pagina lezen waarop je haar gebruikt", "cookies": "cookies lezen en aanpassen", "scripting": "pagina's aanpassen",
+        "webRequest": "je netwerkverkeer meelezen", "webRequestBlocking": "je netwerkverkeer aanpassen", "webNavigation": "zien welke pagina's je opent",
+        "declarativeNetRequest": "netwerkverkeer blokkeren", "declarativeNetRequestWithHostAccess": "netwerkverkeer blokkeren en aanpassen", "nativeMessaging": "praten met een programma op je Mac",
+        "clipboardWrite": "je klembord vullen", "clipboardRead": "je klembord lezen", "geolocation": "je locatie opvragen", "contextMenus": "het rechtsklikmenu uitbreiden",
+    ]
+
+    /// Rechten van een extensie in gewone taal. Wat geen uitleg waard is, telt mee als overige technische rechten.
+    static func explain(_ rights: [String]) -> [String] {
+        let harmless: Set<String> = ["storage", "unlimitedStorage", "alarms", "menus"]
+        let list = rights.filter { !harmless.contains($0) }
+        let known = list.compactMap { plainRights[$0] }
+        return known.count < list.count ? known + ["overige technische rechten"] : known
+    }
+
     // MARK: Extensie-updates
 
     static func isNewer(_ a: String, than b: String) -> Bool {

@@ -21,4 +21,20 @@ enum SafetyTest { static func run() -> Int { var bad=0
  ok("bm heen en terug",r.added==3 && Set(M.pages.map{"\($0.title)|\($0.url)|\($0.folder ?? "")"})==Set(L.pages.map{"\($0.title)|\($0.url)|\($0.folder ?? "")"}))
  let ch=BookmarkLibrary.parseChrome(Data(#"{"roots":{"bookmark_bar":{"children":[{"type":"url","name":"X","url":"https://x.nl/","date_added":"13380000000000000"},{"type":"folder","name":"Map/1","children":[{"type":"url","name":"JS","url":"javascript:1"},{"type":"url","name":"Y","url":"https://y.nl/"}]}]},"other":{"children":[{"type":"url","name":"Z","url":"https://x.nl/"}]}}}"#.utf8))!; let s=M.merge(ch,into:"Chrome"); ok("bm chrome",s.added==2 && s.double==1 && s.skipped==1 && M.pages.last!.folder=="Chrome/Map∕1")
  ok("bm verkeerd bestand",BookmarkLibrary.parseHTML("<html>hoi</html>")==nil && BookmarkLibrary.parseChrome(Data("{}".utf8))==nil); L.deleteFolder("Kantoor"); ok("bm map weg",L.pages.count==1 && L.folders==["Werk∕x"])
+ ok("ipv6",Safety.isPrivate("::1") && Safety.isPrivate("fd00::1") && !Safety.isPrivate("2001:db8::1"))
+ ok("zelfde site",Safety.sameOrigin(URL(string:"https://a.nl/x")!,URL(string:"https://A.nl/y")!) && !Safety.sameOrigin(URL(string:"https://a.nl")!,URL(string:"https://b.nl")!) && !Safety.sameOrigin(URL(string:"https://a.nl")!,URL(string:"https://a.nl:81")!))
+ ok("poort",Address.shown("https://www.bank.nl:8081/x")=="bank.nl:8081" && Address.shown("https://www.bank.nl/x")=="bank.nl")
+ ok("rechten",Safety.explain(["storage","tabs","iets"])==["zien welke tabbladen openstaan","overige technische rechten"] && Safety.explain(["storage"]).isEmpty)
+ ok("risico nieuw",Safety.downloadRisk("x.webarchive") != nil && Safety.downloadRisk("x.shortcut") != nil)
+ let now=Date(); func pg(_ t:String,_ u:String,_ d:Double)->SavedPage{SavedPage(title:t,url:u,date:now.addingTimeInterval(-d*86400))}
+ let hs=[pg("Retouren overzicht","https://admin.shopify.com/store/pom/returns",1),pg("NOS Nieuws","https://nos.nl/",0),pg("Voetbal","https://nos.nl/sport",3),pg("Pomp kopen","https://tuin.nl/pomp",0)], bk=[pg("POM Amsterdam","https://www.pom-amsterdam.nl/",90)]
+ let s1=Suggest.rank("pom",tabs:[],bookmarks:bk,history:hs,now:now); ok("sug bladwijzer eerst",s1.first?.value=="https://www.pom-amsterdam.nl/" && s1.first?.kind == .bookmark)
+ ok("sug op titel",Suggest.rank("retouren",tabs:[],bookmarks:[],history:hs,now:now).first?.value=="https://admin.shopify.com/store/pom/returns")
+ ok("sug twee woorden",Suggest.rank("nos sport",tabs:[],bookmarks:[],history:hs,now:now).map{$0.value}==["https://nos.nl/sport"])
+ let s2=Suggest.rank("nos",tabs:[(number:7,title:"NOS Nieuws",url:"https://nos.nl/")],bookmarks:[],history:hs,now:now); ok("sug open tab wint, niet dubbel",s2.first?.kind == .tab(7) && s2.count==2)
+ ok("sug leeg",Suggest.rank("  ",tabs:[],bookmarks:bk,history:hs).isEmpty && Suggest.rank("zzz",tabs:[],bookmarks:bk,history:hs).isEmpty)
+ for t in ["weer haarlem","jurk","rok 2026"] { ok("vraag wel "+t,Suggest.mayAskEngine(t)) }
+ for t in ["j","nos.nl","https://x.nl/a","ik@pom.nl","localhost:3000/x","Geh3im!wachtwoord","4917484589"] { ok("vraag niet "+t,!Suggest.mayAskEngine(t)) }
+ ok("sug antwoord",Suggest.parse(Data(#"["jur",["jurk","jurken"],[],{}]"#.utf8))==["jurk","jurken"] && Suggest.parse(Data("<html>".utf8)).isEmpty)
+ ok("sug adres",SearchEngine.google.suggestURL(for:"a&b c")!.absoluteString.hasSuffix("q=a%26b%20c") && SearchEngine.startpage.suggestURL(for:"a")==nil)
  return bad } }

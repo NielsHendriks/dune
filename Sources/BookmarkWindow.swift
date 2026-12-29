@@ -43,6 +43,12 @@ final class BookmarkWindow: NSWindowController {
     /// Ververst als er elders in Dune iets is veranderd, bijvoorbeeld met de ster.
     func reload() { webView.evaluateJavaScript("window.reload && window.reload()", completionHandler: nil) }
 
+    /// Een wijziging van buiten dit venster. Herstellen zou die ongedaan maken, dus dan begint de lijst opnieuw.
+    func changedElsewhere() {
+        history = []
+        reload()
+    }
+
     /// ⌘W sluit ook dit venster.
     @objc func closeActiveTab(_ sender: Any?) { window?.performClose(nil) }
 
@@ -109,7 +115,7 @@ final class BookmarkWindow: NSWindowController {
             save(old)
             return state(["undone": true])
         case "open":
-            open(urls)
+            await open(urls)
             return [:]
         case "icons":
             var out: [String: Any] = [:]
@@ -117,25 +123,26 @@ final class BookmarkWindow: NSWindowController {
                 if let data = IconStore.shared.png(for: URL(string: url)) { out[url] = "data:image/png;base64," + data.base64EncodedString() }
             }
             return out
-        case "export": return export()
+        case "export": return await export()
         case "import": return await importFrom(text("source"))
         default: return nil
         }
     }
 
-    private func open(_ urls: [String]) {
-        guard urls.count < 15 || confirm("\(urls.count) tabbladen openen?") else { return }
-        let target = app.normalWindow ?? app.openWindow(empty: true)
+    private func open(_ urls: [String]) async {
+        guard await urls.count < 15 || confirm("\(urls.count) tabbladen openen?") else { return }
+        let target = app.mainWindow()
         for (i, url) in urls.compactMap({ URL(string: $0) }).enumerated() { target.addTab(url, select: i == 0) }
         target.window?.makeKeyAndOrderFront(nil)
     }
 
-    private func confirm(_ title: String) -> Bool {
+    private func confirm(_ title: String) async -> Bool {
         let alert = NSAlert()
         alert.messageText = title
         alert.addButton(withTitle: "Open")
         alert.addButton(withTitle: "Annuleer")
-        return alert.runModal() == .alertFirstButtonReturn
+        guard let window else { return false }
+        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
     }
 
     // MARK: Importeren en exporteren
@@ -164,17 +171,19 @@ final class BookmarkWindow: NSWindowController {
             let panel = NSOpenPanel()
             panel.message = "Kies het bestand met bladwijzers (.html of .json)."
             panel.allowedContentTypes = [.html, .json]
-            guard panel.runModal() == .OK, let url = panel.url else { return ["cancelled": true] }
+            guard let window, await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return ["cancelled": true] }
             (file, label) = (url, "Geïmporteerd")
         } else {
             // Alleen bestanden uit de lijst hierboven, nooit een willekeurig pad.
             guard let match = files().first(where: { $0.file.path == source }) else { return ["error": "Deze browser is niet meer gevonden."] }
             (file, label) = (match.file, match.name)
         }
-        guard let data = try? Data(contentsOf: file) else { return ["error": "Het bestand is niet te lezen."] }
-        guard let items = BookmarkLibrary.parseChrome(data) ?? BookmarkLibrary.parseHTML(String(decoding: data, as: UTF8.self)) else {
+        // Een groot bestand lezen we op de achtergrond, zodat Dune blijft reageren.
+        guard let data = await Task.detached(operation: { try? Data(contentsOf: file) }).value else { return ["error": "Het bestand is niet te lezen."] }
+        guard let items = await Task.detached(operation: { BookmarkLibrary.parseChrome(data) ?? BookmarkLibrary.parseHTML(String(decoding: data, as: UTF8.self)) }).value else {
             return ["error": "In dit bestand staan geen bladwijzers die Dune herkent."]
         }
+        Store.shared.backUpLibrary()
         return change { library in
             // Heb je nog niets, dan komt alles op zijn gewone plek; anders in een eigen map.
             let result = library.merge(items, into: library.pages.isEmpty ? "" : label)
@@ -182,11 +191,11 @@ final class BookmarkWindow: NSWindowController {
         }
     }
 
-    private func export() -> [String: Any] {
+    private func export() async -> [String: Any] {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Bladwijzers Dune.html"
         panel.allowedContentTypes = [.html]
-        guard panel.runModal() == .OK, let url = panel.url else { return ["cancelled": true] }
+        guard let window, await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return ["cancelled": true] }
         do { try Store.shared.library.html().write(to: url, atomically: true, encoding: .utf8) } catch { return ["error": error.localizedDescription] }
         return ["saved": true]
     }

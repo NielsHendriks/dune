@@ -47,12 +47,11 @@ final class SuggestionView: NSView {
     func hide() { if !isHidden { show([]) }; selected = nil }
 
     /// Omhoog of omlaag; voorbij de rand staat er niets meer gekozen.
-    func move(_ step: Int) -> Suggestion? {
-        guard !items.isEmpty else { return nil }
+    func move(_ step: Int) {
+        guard !items.isEmpty else { return }
         let next = (selected ?? (step > 0 ? -1 : items.count)) + step
         selected = items.indices.contains(next) ? next : nil
         for (i, row) in rows.enumerated() { row.isSelected = i == selected }
-        return selected.map { items[$0] }
     }
 
     var current: Suggestion? { selected.flatMap { items.indices.contains($0) ? items[$0] : nil } }
