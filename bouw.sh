@@ -33,6 +33,10 @@ if ! xcrun swiftc -O -swift-version 5 -parse-as-library -module-name Dune \
 fi
 
 cp Info.plist "$app/Contents/Info.plist"
+# Zo weet Dune bij het bijwerken welke versie er draait.
+if commit=$(git rev-parse HEAD 2>/dev/null); then
+  /usr/libexec/PlistBuddy -c "Add :DuneCommit string $commit" "$app/Contents/Info.plist"
+fi
 cp Dune.icns "$app/Contents/Resources/Dune.icns"
 # De afgeschermde runtime voorkomt dat andere programma's code in Dune laden of meekijken.
 codesign --force --options runtime --entitlements Dune.entitlements --sign - "$app"
@@ -40,6 +44,15 @@ codesign --verify --strict "$app"
 echo "Klaar: $(pwd)/$app"
 
 if [ "${1:-}" != "--alleen-bouwen" ]; then
+  # Dune bewaart de broncode op een vaste plek, zodat de knop "Werk Dune bij" werkt en je deze map mag weggooien.
+  bron="$HOME/Library/Application Support/Dune/Bron"
+  if [ -d .git ] && [ "$(pwd -P)" != "$bron" ]; then
+    mkdir -p "$(dirname "$bron")"
+    chmod 700 "$(dirname "$bron")"
+    rm -rf "$bron"
+    ditto . "$bron"
+    rm -rf "$bron/build"
+  fi
   osascript -e 'tell application id "nl.nielshendriks.dune" to quit' >/dev/null 2>&1 || true
   sleep 1
   doel="/Applications"
