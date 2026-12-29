@@ -30,11 +30,19 @@ final class AdBlocker {
     func blocks(on host: String?) -> Bool {
         guard isEnabled else { return false }
         guard let host else { return true }
-        return !allowedHosts.contains(Self.short(host))
+        let name = Self.short(host)
+        return !allowedHosts.contains(name) && !privateHosts.contains(name)
     }
 
-    func toggle(host: String) {
+    /// Uitzonderingen uit privévensters blijven alleen in het geheugen.
+    private var privateHosts: Set<String> = []
+
+    func removeException(_ host: String) { if allowedHosts.contains(Self.short(host)) { allowedHosts.remove(Self.short(host)) } }
+
+    func toggle(host: String, isPrivate: Bool = false) {
         let name = Self.short(host)
+        if privateHosts.remove(name) != nil { onChange?(); return }
+        if isPrivate, !allowedHosts.contains(name) { privateHosts.insert(name); onChange?(); return }
         if allowedHosts.contains(name) { allowedHosts.remove(name) } else { allowedHosts.insert(name) }
     }
 
@@ -43,18 +51,13 @@ final class AdBlocker {
         return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
     }
 
-    /// Laadt de bewaarde regels en haalt daarna op de achtergrond nieuwe op als dat nodig is.
-    func start() async {
-        await loadCompiled()
-        await refreshIfNeeded()
-    }
-
     func refreshIfNeeded() async {
         let last = UserDefaults.standard.double(forKey: "adblocker-bijgewerkt")
         if lists.isEmpty || Date().timeIntervalSince1970 - last > Self.refreshAfter { await update() }
     }
 
-    private func loadCompiled() async {
+    /// Laadt de bewaarde regels, zonder internet.
+    func loadCompiled() async {
         guard let store = WKContentRuleListStore.default() else { return }
         var found: [WKContentRuleList] = []
         for name in UserDefaults.standard.stringArray(forKey: "adblocker-lijsten") ?? [] {

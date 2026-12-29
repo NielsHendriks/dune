@@ -24,7 +24,7 @@ enum Look {
 
     /// Vaste kleur per site voor het lettertegeltje, als een site echt geen icoon heeft.
     static func letterColor(_ name: String) -> NSColor {
-        let colors: [UInt32] = [0xB5532F, 0x96690F, 0x3D6A9E, 0x55733F, 0xA33D50, 0x7D5A94, 0x6B6A64, 0x3F7672]
+        let colors: [UInt32] = [0xB5532F, 0x96690F, 0x3D6A9E, 0xA33D50, 0x7D5A94, 0x6B6A64]
         let sum = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
         return rgb(colors[sum % colors.count])
     }

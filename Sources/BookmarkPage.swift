@@ -20,7 +20,7 @@ section{display:flex;flex-direction:column;min-width:0;background:var(--page);ma
 .i{flex:none;width:20px;height:20px;border-radius:5px;object-fit:contain;display:grid;place-items:center;font-size:11px;font-weight:600;color:#fff}.t{flex:1;min-width:0}.t b,.t small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.t b{font-weight:500}.t small{color:var(--soft);font-size:12px}
 .r button{opacity:0;padding:3px 9px}.r:hover button,.r:focus-within button,.r.on button{opacity:1}
 .none{padding:56px 24px;text-align:center;color:var(--soft)}.none p{margin:0 auto 16px;max-width:360px;font-size:14px}
-#toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:none;align-items:center;gap:12px;background:var(--text);color:var(--page);border-radius:9px;padding:8px 8px 8px 16px;max-width:92%}#toast button{background:none;border-color:transparent;color:inherit;font-weight:600;text-decoration:underline}
+#toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:none;align-items:center;gap:12px;background:var(--text);color:var(--page);border-radius:9px;padding:8px 8px 8px 16px;max-width:92%;width:max-content;white-space:nowrap}#toast button{background:none;border-color:transparent;color:inherit;font-weight:600;text-decoration:underline}
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--page);color:var(--text);padding:20px;width:400px;box-shadow:0 18px 50px #0006}dialog::backdrop{background:#0005}dialog h2{font-size:15px;margin:0 0 14px}dialog label{display:block;color:var(--soft);margin-bottom:12px}dialog input,dialog select{display:block;width:100%;height:32px;margin-top:4px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--page);color:var(--text)}
 .err{color:var(--accent);min-height:18px;margin:0 0 10px}.end{display:flex;justify-content:flex-end;gap:8px}.pick{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}.pick button{text-align:left;padding:9px 12px}
 </style>
@@ -36,7 +36,7 @@ let data = { pages: [], folders: [] }, folder = ALL, picked = new Set(), anchor 
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const nameOf = (p) => p.slice(p.lastIndexOf('/') + 1), host = (u) => { try { return new URL(u).host.replace(/^www\./, '') || u; } catch { return u; } };
 const svg = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); for (const [k, v] of Object.entries({ width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.9, 'stroke-linejoin': 'round', 'aria-hidden': true })) s.setAttribute(k, v); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', d); s.append(p); return s; };
-const COLORS = ['#b5532f', '#96690f', '#3d6a9e', '#55733f', '#a33d50', '#7d5a94', '#3f7672'];
+const COLORS = ['#b5532f', '#96690f', '#3d6a9e', '#a33d50', '#7d5a94'];
 
 function folderRow(path, label, count, depth, icon) {
   const b = el('button', { className: 'f' + (folder === path ? ' on' : ''), title: label }, svg(icon), el('span', { textContent: label }), el('small', { textContent: count || '' }));

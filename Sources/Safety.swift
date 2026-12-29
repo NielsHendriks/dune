@@ -120,13 +120,23 @@ enum Safety {
 
     // MARK: Https
 
+    static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
+        a.scheme?.lowercased() == b.scheme?.lowercased() && a.host?.lowercased() == b.host?.lowercased() && a.port == b.port
+    }
+
     /// Adressen in je eigen netwerk, waar http normaal is.
     static func isPrivate(_ host: String) -> Bool {
-        if host == "localhost" || !host.contains(".") || host.contains(":") { return true }
+        if host.contains(":") { return isPrivateIPv6(host) }
+        if host == "localhost" || !host.contains(".") { return true }
         if [".localhost", ".test", ".local", ".internal", ".home.arpa"].contains(where: { host.hasSuffix($0) }) { return true }
         guard Address.isIPv4(host) else { return false }
         let n = host.split(separator: ".").compactMap { Int($0) }
         return n[0] == 127 || n[0] == 10 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && (16...31).contains(n[1])) || (n[0] == 169 && n[1] == 254)
+    }
+
+    private static func isPrivateIPv6(_ host: String) -> Bool {
+        let text = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        return text == "::1" || ["fc", "fd", "fe8", "fe9", "fea", "feb"].contains { text.hasPrefix($0) }
     }
 
     static func secure(_ url: URL) -> URL? {
@@ -141,6 +151,7 @@ enum Safety {
     private static let programs: Set<String> = [
         "dmg", "pkg", "mpkg", "app", "command", "sh", "bash", "zsh", "tool", "terminal", "workflow", "scpt", "applescript", "scptd", "action", "jar", "py", "rb", "pl", "php",
         "mobileconfig", "prefpane", "kext", "plugin", "inetloc", "fileloc", "webloc", "url", "exe", "msi", "bat", "cmd", "ps1", "vbs", "js", "scr", "lnk", "iso", "img", "xip", "crx", "docm", "xlsm", "pptm",
+        "webarchive", "shortcut", "csh", "ksh", "sparseimage", "sparsebundle", "appex", "osax", "service",
     ]
     private static let papers: Set<String> = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "jpg", "jpeg", "png", "gif", "txt", "csv", "mp4", "mp3", "zip"]
 

@@ -133,24 +133,23 @@ enum Pages {
     }
 
     /// Reservepagina voor als de Vandaag-app niet antwoordt, en de startpagina van een privévenster.
-    static func start(bookmarks: [SavedPage], recent: [SavedPage], isPrivate: Bool) -> String {
+    enum TodayState { case starting, missing }
+
+    static func start(bookmarks: [SavedPage], recent: [SavedPage], isPrivate: Bool, today: TodayState = .missing) -> String {
         if isPrivate {
             return shell("Privévenster", "<h1>Privévenster</h1><p>Dune bewaart geen geschiedenis en cookies van dit venster. Je provider en de sites zelf kunnen je bezoek nog wel zien.</p>")
         }
-        return shell("Nieuw tabblad", "<h1>Vandaag laadt nog niet</h1><p>Je agenda en taken komen uit de app Vandaag. Open die app en druk daarna op ⌘R.</p>"
+        let heading = today == .starting ? "<h1>Vandaag start op</h1><p>Dit duurt een paar seconden.</p>"
+            : "<h1>Vandaag reageert niet</h1><p>Je agenda en taken komen uit de app Vandaag. Open die app en druk daarna op ⌘R.</p>"
+        return shell("Nieuw tabblad", heading
             + list("Bladwijzers", bookmarks) + list("Laatst bezocht", recent))
     }
 
     /// Tussenpagina die eerst om een keuze vraagt. De knoppen werken alleen op pagina's die Dune zelf toont.
-    static func warning(title: String, text: String, address: String, buttons: [(label: String, action: String)]) -> String {
-        let links = buttons.enumerated().map { "<a class=\"\($0.offset == 0 ? "main" : "")\" href=\"dune://\($0.element.action)\">\(escape($0.element.label))</a>" }
+    static func warning(title: String, text: String, address: String, buttons: [(label: String, action: String)], code: String = "") -> String {
+        let links = buttons.enumerated().map { "<a class=\"\($0.offset == 0 ? "main" : "")\" href=\"dune://\($0.element.action)/\(code)\">\(escape($0.element.label))</a>" }
         let look = "<style>.b{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}.b .main{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}</style>"
         return shell(title, look + "<h1>\(escape(title))</h1><p>\(escape(text))</p><p>\(escape(address))</p><div class=\"b\">\(links.joined())</div>")
-    }
-
-    static func error(address: String, message: String) -> String {
-        shell("Pagina niet geladen",
-              "<h1>Deze pagina laadt niet</h1><p>\(escape(message))</p><p>\(escape(address))</p><p>Druk op ⌘R om het opnieuw te proberen.</p>")
     }
 }
 

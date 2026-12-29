@@ -20,13 +20,38 @@ final class Tab: NSObject {
 
     private var savedURL: URL?
     private var savedTitle: String
-    private var failedURL: URL?
-    private var showsOwnPage = false
+    /// Het adres dat echt in beeld staat. WebKit noemt tijdens het laden al het volgende adres, en dat mag de zoekbalk niet geloven.
+    private var committed: URL?
+    private var hasCommitted = false
+    private var isMovingOn = false
+    private var wasSecure = false
+    /// Adres dat je zelf hebt gevraagd en dat nog laadt.
+    private(set) var requested: URL?
+
+    /// Een pagina van Dune zelf: startpagina, foutmelding of waarschuwing.
+    private struct OwnPage {
+        enum Kind { case start, error, insecure, fake(real: String) }
+        var kind: Kind
+        var url: URL?
+        /// Alleen knoppen met dit eenmalige getal werken.
+        var code = UUID().uuidString.lowercased()
+    }
+    private var own: OwnPage?
+    private var nextOwn: (page: OwnPage, navigation: WKNavigation?)?
+    private var lastSite: URL?
+    private var showsOwnPage: Bool { own != nil }
+    private var failedURL: URL? { own?.url }
+
+    weak var opener: Tab?
+    var lastActive = Date()
+    private var sleepState: Any?
+    private(set) var isPlaying = false
+    private(set) var isMuted = false
+    /// Tijdens een stap van Claude: mag de tab naar dit adres?
+    var mayVisit: ((URL) -> Bool)?
     private var isExtensionPage = false
     private var watchers: Set<AnyCancellable> = []
 
-    private enum Warning { case insecure(URL), fake(URL, real: String) }
-    private var warning: Warning?
     private var upgradedFrom: URL?
     private var upgradedAt: [String: Date] = [:]
     /// Keuzes gelden tot je Dune sluit.
@@ -54,13 +79,24 @@ final class Tab: NSObject {
 
     /// Het adres van de site, of nil op de startpagina.
     var pageURL: URL? {
-        if let failedURL { return failedURL }
-        guard let url = webView?.url ?? savedURL, url.scheme != "about", !Today.isToday(url) else { return nil }
+        if showsOwnPage { return failedURL }
+        guard let url = hasCommitted ? committed : savedURL, url.scheme != "about", !Today.isToday(url) else { return nil }
         return url
     }
 
+    /// Wat de zoekbalk toont: wat je net hebt gevraagd, anders wat er staat.
+    var barURL: URL? { requested ?? pageURL }
+
+    /// Alleen waar als de pagina die je ziet versleuteld is.
+    var isSecure: Bool { requested == nil && !showsOwnPage && committed?.scheme == "https" && wasSecure }
+
+    /// Een lege pagina die een andere site heeft geopend en zelf kan vullen.
+    private var isForeignBlank: Bool { hasCommitted && !showsOwnPage && committed == nil && opener != nil }
+
     var title: String {
-        if showsOwnPage && failedURL == nil || pageURL == nil { return isPrivate ? "Privé" : "Vandaag" }
+        if isForeignBlank || (!hasCommitted && savedURL == nil && opener != nil) { return "Lege pagina" }
+        if pageURL == nil { return isPrivate ? "Privé" : "Vandaag" }
+        if showsOwnPage { return pageURL?.host ?? "Pagina niet geladen" }
         let live = webView?.title ?? ""
         if !live.isEmpty { return live }
         return savedTitle.isEmpty ? (pageURL?.host ?? "Nieuw tabblad") : savedTitle
@@ -74,7 +110,13 @@ final class Tab: NSObject {
     func open() -> WKWebView {
         if let webView { return webView }
         let view = attach(makeConfiguration())
-        if let savedURL { load(savedURL) } else { showStartPage() }
+        if let state = sleepState, let savedURL {
+            // Terug uit de slaapstand, met de vorige en volgende pagina's erbij.
+            sleepState = nil
+            view.interactionState = state
+            if view.url == nil && !view.isLoading { load(savedURL) }
+        } else if let savedURL { load(savedURL) } else { showStartPage() }
+        if isMuted { _ = PageAudio.setMuted(true, view) }
         return view
     }
 
@@ -143,6 +185,9 @@ final class Tab: NSObject {
     }
 
     private func changed() {
+        // Een site mag zijn adres aanpassen zonder te laden, maar alleen binnen dezelfde site.
+        if let url = webView?.url, let committed, !isMovingOn, !showsOwnPage, Safety.sameOrigin(url, committed) { self.committed = url }
+        if !isMovingOn, let webView { wasSecure = webView.hasOnlySecureContent }
         window.tabChanged(self)
         if !isPrivate, !isPanel { ExtensionManager.shared.controller.didChangeTabProperties([.title, .URL, .loading], for: self) }
     }
@@ -150,6 +195,7 @@ final class Tab: NSObject {
     /// Gooit de weergave weg maar houdt het tabblad, bijvoorbeeld bij een vastgezette tab die je sluit.
     func close(keep: Bool = false) {
         if keep { savedURL = pageURL; savedTitle = title }
+        if !keep { sleepState = nil }
         watchers.removeAll()
         guard let view = webView else { return }
         Inspector.close(view)
@@ -162,12 +208,62 @@ final class Tab: NSObject {
         webView = nil
         blocksAds = nil
         appliedLists = []
-        showsOwnPage = false
-        failedURL = nil
+        own = nil
+        nextOwn = nil
+        committed = nil
+        hasCommitted = false
+        isMovingOn = false
+        requested = nil
+        isPlaying = false
+        hasLogin = false
     }
 
     func loginFieldClicked() {
-        if Passwords.opensOnClick { window.openPasswords(for: self) }
+        // Op een onbeveiligde of verdachte site opent Wachtwoorden niet vanzelf.
+        guard Passwords.opensOnClick, let url = pageURL, let host = url.host?.lowercased(), !Self.fakeAllowed.contains(host),
+              url.scheme == "https" || Safety.isPrivate(host) else { return }
+        window.openPasswords(for: self)
+    }
+
+    // MARK: Geluid en slapen
+
+    func updateSound() {
+        let now = webView.map(PageAudio.isPlaying) ?? false
+        guard now != isPlaying else { return }
+        isPlaying = now
+        window.tabChanged(self)
+    }
+
+    func toggleMute() {
+        isMuted.toggle()
+        if let webView, !PageAudio.setMuted(isMuted, webView) { isMuted = false }
+        window.tabChanged(self)
+    }
+
+    var isAsleep: Bool { webView == nil && pageURL != nil }
+
+    /// Geeft het geheugen van dit tabblad vrij, tenzij er iets loopt of je iets hebt ingevuld.
+    func sleep() async -> Bool {
+        guard let view = webView, window.active !== self, !isPinned, !isExtensionPage, !isPanel, !isMobile, !view.isLoading, let url = pageURL,
+              ["http", "https"].contains(url.scheme ?? ""), !showsOwnPage, !window.isOpener(self), !isPlaying, !Inspector.isOpen(view),
+              view.cameraCaptureState == .none, view.microphoneCaptureState == .none else { return false }
+        guard await view.requestMediaPlaybackState() != .playing else { return false }
+        let script = """
+        if (document.fullscreenElement || window.__duneTyped) return true;
+        for (const e of document.querySelectorAll('input,textarea')) {
+          if (/^(hidden|submit|button|image|reset|search)$/.test(e.type)) continue;
+          if (/^(checkbox|radio)$/.test(e.type) ? e.checked !== e.defaultChecked : e.value !== e.defaultValue) return true;
+        }
+        return false;
+        """
+        let busy = (try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .defaultClient)) as? Bool ?? true
+        // Tijdens het wachten kan er iets zijn veranderd.
+        guard !busy, webView === view, window.active !== self, !view.isLoading else { return false }
+        let state = view.interactionState
+        close(keep: true)
+        sleepState = state
+        window.tabChanged(self)
+        return true
     }
 
     func loginFieldFound(_ found: Bool) {
@@ -196,13 +292,14 @@ final class Tab: NSObject {
     // MARK: Laden
 
     func load(_ url: URL) {
-        failedURL = nil
-        showsOwnPage = false
         savedURL = url
+        sleepState = nil
         guard let webView else { return }
+        requested = url
         icon = IconStore.shared.cached(for: url)
         if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            requested = nil
         } else {
             webView.load(URLRequest(url: url))
         }
@@ -210,15 +307,13 @@ final class Tab: NSObject {
     }
 
     func showStartPage() {
-        failedURL = nil
+        requested = nil
         savedURL = nil
         icon = nil
         guard let webView else { return }
         if isPrivate {
-            showsOwnPage = true
-            webView.loadHTMLString(Pages.start(bookmarks: [], recent: [], isPrivate: true), baseURL: nil)
+            showOwn(OwnPage(kind: .start), Pages.start(bookmarks: [], recent: [], isPrivate: true))
         } else {
-            showsOwnPage = false
             webView.load(URLRequest(url: Today.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5))
         }
     }
@@ -234,21 +329,34 @@ final class Tab: NSObject {
         if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
         // 102 en 204: omgezet in een download of ander programma, geen echte fout.
         if error.domain == "WebKitErrorDomain" && (error.code == 102 || error.code == 204) { return }
-        let failing = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? webView?.url
+        let failing = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? requested ?? pageURL
         if Today.isToday(failing) { return todayUnavailable() }
         if let original = upgradedFrom, failing?.host == original.host {
             upgradedFrom = nil
-            return show(.insecure(original))
+            return showInsecure(original)
         }
         let blocked = error.domain == "WebKitErrorDomain" && error.code == 104
-        showMessage(failing, blocked ? "De adblocker houdt deze pagina tegen. Met het schild in de zoekbalk zet je hem uit voor deze site."
-                                     : error.localizedDescription)
+        showMessage(failing, blocked ? "De adblocker houdt deze pagina tegen." : error.localizedDescription, blocked: blocked)
     }
 
-    private func showMessage(_ url: URL?, _ message: String) {
-        failedURL = url
-        showsOwnPage = true
-        webView?.loadHTMLString(Pages.error(address: url?.absoluteString ?? "", message: message), baseURL: nil)
+    private func showMessage(_ url: URL?, _ message: String, blocked: Bool = false) {
+        let page = OwnPage(kind: .error, url: url)
+        let first = blocked ? ("Zet de adblocker uit voor deze site", "deblokkeer") : ("Probeer opnieuw", "opnieuw")
+        showOwn(page, Pages.warning(title: "Deze pagina laadt niet", text: message, address: url?.absoluteString ?? "",
+                                    buttons: [first, (backLabel, "terug")], code: page.code))
+    }
+
+    /// Toont een pagina van Dune. Die telt pas als zodanig wanneer precies deze pagina in beeld komt.
+    private func showOwn(_ page: OwnPage, _ html: String) {
+        requested = nil
+        nextOwn = (page, webView?.loadHTMLString(html, baseURL: nil))
+        window.tabChanged(self)
+    }
+
+    private var backLabel: String { lastSite != nil ? "Ga terug" : (opener != nil ? "Sluit tabblad" : "Naar startpagina") }
+
+    private func goBackFromOwnPage() {
+        if let lastSite { load(lastSite) } else if opener != nil { window.close(self) } else { showStartPage() }
     }
 
     // MARK: Waarschuwingen
@@ -258,68 +366,71 @@ final class Tab: NSObject {
         guard !isExtensionPage, !isPanel, let host = url.host?.lowercased(), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         if !Self.fakeAllowed.contains(host),
            let real = Safety.imitates(host, bookmarks: Store.shared.bookmarks.compactMap { URL(string: $0.url)?.host }) {
-            return { [weak self] in self?.show(.fake(url, real: real)) }
+            return { [weak self] in self?.showFake(url, real: real) }
         }
         guard url.scheme?.lowercased() == "http", method ?? "GET" == "GET", !Safety.isPrivate(host), !Self.insecureAllowed.contains(host) else { return nil }
         // Stuurt de site ons net na https weer terug naar http, dan heeft opnieuw proberen geen zin.
         let justTried = upgradedAt[host].map { Date().timeIntervalSince($0) < 15 } ?? false
-        guard !justTried, let secure = Safety.secure(url) else { return { [weak self] in self?.show(.insecure(url)) } }
+        guard !justTried, let secure = Safety.secure(url) else { return { [weak self] in self?.showInsecure(url) } }
         upgradedAt[host] = Date()
         return { [weak self] in
             guard let self else { return }
             self.upgradedFrom = url
             self.savedURL = secure
+            if self.requested != nil || !self.hasCommitted { self.requested = secure }
             self.webView?.load(URLRequest(url: secure, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 10))
         }
     }
 
-    private func show(_ warning: Warning) {
-        self.warning = warning
-        showsOwnPage = true
-        let html: String
-        switch warning {
-        case .insecure(let url):
-            failedURL = url
-            html = Pages.warning(title: "Deze verbinding is niet beveiligd",
-                                 text: "Deze site werkt niet met https. Anderen op je netwerk kunnen meelezen of de pagina aanpassen. Vul hier geen wachtwoorden of betaalgegevens in.",
-                                 address: url.absoluteString, buttons: [("Ga terug", "terug"), ("Toch openen", "doorgaan")])
-        case .fake(let url, let real):
-            failedURL = url
-            html = Pages.warning(title: "Dit is waarschijnlijk niet \(real)",
-                                 text: "Het adres lijkt op dat van \(real), maar is van een andere site. Oplichters doen dit om wachtwoorden en geld te stelen.",
-                                 address: url.host.map { host in
-                                     let seen = host.split(separator: ".").map { Safety.unicode(String($0)) }.joined(separator: ".")
-                                     return seen == host ? host : "\(seen) (\(host))"
-                                 } ?? "",
-                                 buttons: [("Ga naar \(real)", "echt"), ("Ga terug", "terug"), ("Ik vertrouw deze site", "doorgaan")])
-        }
-        webView?.loadHTMLString(html, baseURL: nil)
-        window.tabChanged(self)
+    private func showInsecure(_ url: URL) {
+        let page = OwnPage(kind: .insecure, url: url)
+        showOwn(page, Pages.warning(title: "Deze verbinding is niet beveiligd",
+                                    text: "Deze site werkt niet met https. Anderen op je netwerk kunnen meelezen of de pagina aanpassen. Vul hier geen wachtwoorden of betaalgegevens in.",
+                                    address: url.absoluteString, buttons: [(backLabel, "terug"), ("Toch openen", "doorgaan")], code: page.code))
     }
 
-    private func answer(_ choice: String) {
-        guard let warning else { return }
-        self.warning = nil
-        switch (warning, choice) {
-        case (.insecure(let url), "doorgaan"):
-            if let host = url.host?.lowercased() { Self.insecureAllowed.insert(host) }
-            load(url)
-        case (.fake(let url, _), "doorgaan"):
-            if let host = url.host?.lowercased() { Self.fakeAllowed.insert(host) }
-            load(url)
-        case (.fake(_, let real), "echt"):
-            if let url = URL(string: "https://www.\(real)/") { load(url) }
-        default: showStartPage()
+    private func showFake(_ url: URL, real: String) {
+        let page = OwnPage(kind: .fake(real: real), url: url)
+        var shown = ""
+        if let host = url.host {
+            let seen = host.split(separator: ".").map { Safety.unicode(String($0)) }.joined(separator: ".")
+            shown = seen == host ? host : "\(seen) (\(host))"
+        }
+        showOwn(page, Pages.warning(title: "Dit is waarschijnlijk niet \(real)",
+                                    text: "Het adres lijkt op dat van \(real), maar is van een andere site. Oplichters doen dit om wachtwoorden en geld te stelen.",
+                                    address: shown, buttons: [("Ga naar \(real)", "echt"), (backLabel, "terug"), ("Ik vertrouw deze site", "doorgaan")], code: page.code))
+    }
+
+    private func answer(_ choice: String, _ code: String) {
+        guard let own, own.code == code else { return }
+        let host = own.url?.host?.lowercased()
+        switch (own.kind, choice) {
+        case (.insecure, "doorgaan"):
+            if let host { Self.insecureAllowed.insert(host) }
+            if let url = own.url { load(url) }
+        case (.fake, "doorgaan"):
+            if let host { Self.fakeAllowed.insert(host) }
+            if let url = own.url { load(url) }
+        case (.fake(let real), "echt"): if let url = URL(string: "https://www.\(real)/") { load(url) }
+        case (.error, "opnieuw"): if let url = own.url { load(url) } else { goBackFromOwnPage() }
+        case (.error, "deblokkeer"):
+            if let host, AdBlocker.shared.blocks(on: host) { AdBlocker.shared.toggle(host: host, isPrivate: isPrivate) }
+            if let url = own.url { load(url) }
+        default: goBackFromOwnPage()
         }
     }
 
     private func todayUnavailable() {
-        showsOwnPage = true
         let store = Store.shared
-        webView?.loadHTMLString(Pages.start(bookmarks: store.bookmarks, recent: Array(store.history.prefix(9)), isPrivate: false), baseURL: nil)
+        func show(_ state: Pages.TodayState) {
+            showOwn(OwnPage(kind: .start), Pages.start(bookmarks: store.bookmarks, recent: Array(store.history.prefix(9)), isPrivate: false, today: state))
+        }
+        show(.starting)
         Task { [weak self] in
-            guard await Today.shared.wake(), let self, self.showsOwnPage, self.pageURL == nil else { return }
-            self.showStartPage()
+            let awake = await Today.shared.wake()
+            // Intussen kan er iets anders in dit tabblad staan.
+            guard let self, self.requested == nil, self.pageURL == nil, case .start? = self.own?.kind else { return }
+            if awake { self.showStartPage() } else { show(.missing) }
         }
     }
 
@@ -354,10 +465,10 @@ extension Tab: WKNavigationDelegate {
         guard let url = navigationAction.request.url else { return .cancel }
         let scheme = url.scheme?.lowercased() ?? ""
         if scheme == "dune" {
-            // Alleen onze eigen waarschuwingspagina mag deze knoppen gebruiken.
-            if showsOwnPage, warning != nil, navigationAction.navigationType == .linkActivated {
-                let choice = url.host ?? ""
-                DispatchQueue.main.async { [weak self] in self?.answer(choice) }
+            // Alleen onze eigen pagina kent het eenmalige getal in deze knoppen.
+            if showsOwnPage, navigationAction.navigationType == .linkActivated {
+                let choice = url.host ?? "", code = url.lastPathComponent
+                DispatchQueue.main.async { [weak self] in self?.answer(choice, code) }
             }
             return .cancel
         }
@@ -371,7 +482,13 @@ extension Tab: WKNavigationDelegate {
             window.addTab(url, select: navigationAction.modifierFlags.contains(.shift), after: self)
             return .cancel
         }
+        if isPanel, navigationAction.navigationType == .linkActivated, navigationAction.targetFrame?.isMainFrame != false, !ClaudePanel.isOwn(url) {
+            // In het paneel staat geen adres, dus andere sites openen in een gewoon tabblad.
+            window.addTab(url, select: true)
+            return .cancel
+        }
         if navigationAction.targetFrame?.isMainFrame == true {
+            if let mayVisit, scheme == "http" || scheme == "https", !mayVisit(url) { return .cancel }
             if let instead = objection(to: url, method: navigationAction.request.httpMethod) {
                 DispatchQueue.main.async(execute: instead)
                 return .cancel
@@ -390,22 +507,41 @@ extension Tab: WKNavigationDelegate {
         return navigationResponse.canShowMIMEType ? .allow : .download
     }
 
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = Downloads.shared
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { start(download) }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { start(download) }
+
+    private func start(_ download: WKDownload) {
+        Downloads.shared.take(download, isPrivate: isPrivate)
+        requested = nil
+        isMovingOn = false
+        window.tabChanged(self)
+        // Een tabblad dat alleen voor de download openging, blijft anders leeg staan.
+        if !hasCommitted, opener != nil { DispatchQueue.main.async { [weak self] in if let self { self.window.close(self) } } }
     }
 
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        download.delegate = Downloads.shared
-    }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { isMovingOn = true }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         hasLogin = false
-        if let url = webView.url, url.scheme != "about" {
-            failedURL = nil
-            showsOwnPage = false
-            warning = nil
+        isMovingOn = false
+        hasCommitted = true
+        requested = nil
+        if let next = nextOwn, let mine = next.navigation, mine === navigation {
+            own = next.page
+            nextOwn = nil
+            committed = nil
+        } else {
+            own = nil
+            nextOwn = nil
             upgradedFrom = nil
-            icon = Today.isToday(url) ? nil : IconStore.shared.cached(for: url)
+            let url = webView.url
+            committed = url?.scheme == "about" ? nil : url
+            wasSecure = webView.hasOnlySecureContent
+            if let url = committed {
+                let today = Today.isToday(url)
+                icon = today ? nil : IconStore.shared.cached(for: url)
+                if !today, ["http", "https"].contains(url.scheme ?? "") { lastSite = url }
+            } else { icon = nil }
         }
         window.tabChanged(self)
     }
@@ -422,11 +558,18 @@ extension Tab: WKNavigationDelegate {
         }
     }
 
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { showError(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        isMovingOn = false
+        let code = (error as NSError).code
+        // Een nieuwe opdracht die de vorige afbreekt, houdt haar eigen adres in de balk.
+        if code != NSURLErrorCancelled { requested = nil }
+        showError(error)
+        window.tabChanged(self)
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { window.tabChanged(self) }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        showMessage(webView.url, "De pagina is onverwacht gestopt.")
+        showMessage(pageURL, "De pagina is onverwacht gestopt.")
     }
 
     /// Inlogvenster voor sites met een wachtwoord op de server, zoals testomgevingen.
@@ -476,6 +619,30 @@ extension Tab: WKUIDelegate {
     }
 
     func webViewDidClose(_ webView: WKWebView) { window.close(self) }
+
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin, initiatedBy frame: WKFrameInfo,
+                 type: WKMediaCaptureType) async -> WKPermissionDecision {
+        let kinds: [SiteRights.Kind] = type == .camera ? [.camera] : type == .microphone ? [.microphone] : [.camera, .microphone]
+        let site = origin.host.lowercased()
+        guard !site.isEmpty, window.active === self || isPanel, let host = window.window else { return .deny }
+        let known = isPrivate ? [] : kinds.map { SiteRights.choice($0, site) }
+        if known.contains(.deny) { return .deny }
+        if !known.isEmpty, known.allSatisfy({ $0 == .allow }) { return .grant }
+
+        let alert = NSAlert()
+        alert.messageText = "Mag \(site) je \(kinds.map { $0.name.lowercased() }.joined(separator: " en ")) gebruiken?"
+        alert.informativeText = "Je kunt dit later wijzigen via het slotje in de zoekbalk."
+        alert.addButton(withTitle: "Weiger")
+        alert.addButton(withTitle: "Sta één keer toe")
+        if !isPrivate { alert.addButton(withTitle: "Altijd op deze site") }
+        switch await alert.beginSheetModal(for: host) {
+        case .alertSecondButtonReturn: return .grant
+        case .alertThirdButtonReturn:
+            kinds.forEach { SiteRights.set(.allow, $0, site) }
+            return .grant
+        default: return .deny
+        }
+    }
 
     private func siteAlert(_ message: String, _ frame: WKFrameInfo) -> NSAlert {
         let alert = NSAlert()
@@ -533,6 +700,11 @@ extension Tab: WKWebExtensionTab {
     func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { !isLoading }
     func activate(for context: WKWebExtensionContext) async throws { window.select(self) }
     func close(for context: WKWebExtensionContext) async throws { window.close(self) }
-    func loadURL(_ url: URL, for context: WKWebExtensionContext) async throws { load(url) }
+    func loadURL(_ url: URL, for context: WKWebExtensionContext) async throws {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") || ExtensionManager.shared.controller.extensionContext(for: url) != nil else {
+            throw URLError(.unsupportedURL)
+        }
+        load(url)
+    }
     func reload(fromOrigin: Bool, for context: WKWebExtensionContext) async throws { reload(fromOrigin: fromOrigin) }
 }
