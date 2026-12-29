@@ -130,6 +130,8 @@ final class Tab: NSObject {
 
     private func makeContentController() -> WKUserContentController {
         let controller = WKUserContentController()
+        // In elk frame, want inlogvensters staan vaak in een ingesloten pagina.
+        controller.addUserScript(WKUserScript(source: Passwords.noPasskeys, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         controller.addUserScript(WKUserScript(source: Passwords.watch, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         controller.add(LoginWatcher(tab: self), contentWorld: .defaultClient, name: "duneLogin")
         // Onthoudt dat je iets typte, zodat een tabblad met een half bericht niet gaat slapen.

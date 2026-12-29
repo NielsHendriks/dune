@@ -24,6 +24,24 @@ enum Passwords {
     const fields = () => [...document.querySelectorAll('input')].filter((e) => (isPass(e) || isUser(e)) && !never(e) && !signUp(e) && seen(e));
     """#
 
+    /// Passkeys mogen van Apple alleen in browsers met een speciale toestemming, en die heeft Dune niet.
+    /// Door dat eerlijk aan sites te vertellen, tonen ze het wachtwoordveld in plaats van een knop die niets doet.
+    static let noPasskeys = #"""
+    (() => {
+      try { delete window.PublicKeyCredential; } catch {}
+      const box = window.CredentialsContainer && CredentialsContainer.prototype;
+      if (!box) return;
+      for (const name of ['get', 'create']) {
+        const old = box[name];
+        if (!old) continue;
+        const own = { [name](options) {
+          return options && options.publicKey ? Promise.reject(new DOMException('Passkeys are not available in this browser.', 'NotSupportedError')) : old.apply(this, arguments);
+        } }[name];
+        Object.defineProperty(box, name, { value: own, writable: true, configurable: true, enumerable: true });
+      }
+    })();
+    """#
+
     /// Meldt aan Dune dat er een inlogveld op de pagina staat.
     static let watch = "(() => {\n" + shared + #"""
 
