@@ -10,4 +10,6 @@ enum SafetyTest { static func run() -> Int { var bad=0
  ok("rtl",Safety.cleanName("foto\u{202E}gpj.command")=="fotogpj.command" && Safety.cleanName("../../.zshrc")=="-..-.zshrc" && Safety.cleanName("..")=="download")
  ok("versie",Safety.isNewer("1.10",than:"1.9") && !Safety.isNewer("2.0",than:"2") && !Safety.isNewer("1.2",than:"1.2.1"))
  ok("xml",Safety.offeredVersion("<?xml version=\"1.0\"?><gupdate protocol='2.0'><app appid=\"a\" status=\"ok\"><updatecheck codebase=\"https://x/y.crx\" status=\"ok\" version=\"4.9.99\"/></app></gupdate>")=="4.9.99" && Safety.offeredVersion("<gupdate><app><updatecheck status=\"noupdate\"/></app></gupdate>")==nil)
+ let m=Safety.missingFeatures(Data("\u{FEFF}{\n// uitleg\n\"permissions\":[\"storage\",{\"x\":1},\"downloads\"],\"optional_permissions\":[\"proxy\"]}".utf8)); ok("vpn",m.essential.count==1 && m.optional==["downloads"])
+ let q=Safety.missingFeatures(Data("{\"permissions\":[\"storage\",\"tabs\"]}".utf8)); ok("gewoon",q.essential.isEmpty && q.optional.isEmpty)
  return bad } }

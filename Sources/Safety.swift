@@ -165,6 +165,28 @@ enum Safety {
         return "Dit bestand kan iets op je Mac uitvoeren of instellingen wijzigen. Bewaar het alleen als je de maker vertrouwt."
     }
 
+    // MARK: Wat extensies niet kunnen
+
+    /// Functies van Chrome die WebKit niet heeft. Zonder de eerste groep doet een extensie haar werk niet.
+    private static let essential = ["proxy": "je verkeer omleiden, zoals een VPN of proxy doet", "debugger": "de browser op afstand bedienen", "sidePanel": "een eigen zijpaneel tonen"]
+    private static let optional = [
+        "bookmarks": "bladwijzers", "history": "geschiedenis", "downloads": "downloads", "identity": "inloggen via Chrome", "notifications": "meldingen", "management": "andere extensies beheren",
+        "privacy": "privacy-instellingen", "browsingData": "browsergegevens wissen", "topSites": "meest bezochte sites", "tabGroups": "tabgroepen", "sessions": "gesloten tabs", "idle": "zien of je actief bent", "search": "zoeken via de browser",
+    ]
+
+    /// Leest uit het manifest welke gevraagde functies ontbreken.
+    static func missingFeatures(_ manifest: Data) -> (essential: [String], optional: [String]) {
+        var text = String(decoding: manifest, as: UTF8.self)
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        // Chrome staat regels met // toe, gewone JSON niet.
+        let lines = text.split(whereSeparator: { $0.isNewline }).filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        guard let root = (try? JSONSerialization.jsonObject(with: Data(lines.joined(separator: "\n").utf8))) as? [String: Any] else { return ([], []) }
+        let asked = ["permissions", "optional_permissions"].flatMap { (root[$0] as? [Any] ?? []).compactMap { $0 as? String } }
+        var names = Set(asked)
+        if root["side_panel"] != nil { names.insert("sidePanel") }
+        return (names.sorted().compactMap { essential[$0] }, names.sorted().compactMap { optional[$0] })
+    }
+
     // MARK: Extensie-updates
 
     static func isNewer(_ a: String, than b: String) -> Bool {

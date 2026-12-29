@@ -187,6 +187,14 @@ final class ExtensionManager: NSObject {
         }
     }
 
+    /// Functies die de extensie vraagt, maar die WebKit niet heeft.
+    func missing(at path: String) -> (essential: [String], optional: [String]) {
+        let root = URL(fileURLWithPath: path)
+        let file = root.appendingPathComponent(root.pathExtension == "appex" ? "Contents/Resources/manifest.json" : "manifest.json")
+        guard let data = try? Data(contentsOf: file) else { return ([], []) }
+        return Safety.missingFeatures(data)
+    }
+
     private func confirmAndAdd(path: String, source: String, chromeID: String?) async throws {
         let webExtension = try await read(path)
         let name = webExtension.displayName ?? "Naamloze extensie"
@@ -205,8 +213,15 @@ final class ExtensionManager: NSObject {
         }
         if !permissions.isEmpty { text += "\n\nRechten: " + permissions.joined(separator: ", ") + "." }
 
+        let gaps = missing(at: path)
+        if !gaps.essential.isEmpty {
+            text = "Deze extensie werkt waarschijnlijk niet in Dune. Ze wil \(gaps.essential.joined(separator: " en ")), en dat kan WebKit niet.\n\n" + text
+        } else if !gaps.optional.isEmpty {
+            text += "\n\nDit deel werkt niet in Dune: \(gaps.optional.joined(separator: ", "))."
+        }
+
         let alert = NSAlert()
-        alert.messageText = "\(name) toevoegen?"
+        alert.messageText = gaps.essential.isEmpty ? "\(name) toevoegen?" : "\(name) toch toevoegen?"
         alert.informativeText = text
         alert.addButton(withTitle: "Voeg toe")
         alert.addButton(withTitle: "Annuleer")

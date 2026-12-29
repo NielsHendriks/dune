@@ -74,7 +74,11 @@ final class ExtensionListController: NSViewController {
         name.tag = index
         name.lineBreakMode = .byTruncatingTail
         let problem = manager.problem(for: item)
-        let detail = label(problem.map { "Start niet: \($0)" } ?? item.source, size: 11, color: problem == nil ? .secondaryLabelColor : .systemRed)
+        let gaps = manager.missing(at: item.path).essential
+        var note = item.source
+        if let problem { note = "Start niet: \(problem)" }
+        else if let first = gaps.first { note = "Werkt niet in Dune: kan niet \(first)" }
+        let detail = label(note, size: 11, color: problem == nil && gaps.isEmpty ? .secondaryLabelColor : .systemRed)
         let texts = NSStackView(views: [name, detail])
         texts.orientation = .vertical
         texts.alignment = .leading
