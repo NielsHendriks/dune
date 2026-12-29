@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if saved.isActive { selected = tab }
         }
         if let selected { window.select(selected) } else { window.newTab() }
+        if Store.shared.showsClaude { window.setClaude(true) }
     }
 
     private func saveSession(_ window: BrowserWindow?) {
@@ -231,6 +232,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.addItem(.separator())
         add(view, "Verberg tabs", #selector(BrowserWindow.toggleSidebar(_:)), "s", [.command, .control])
         add(view, "Vastgezette tabs als tegels", #selector(toggleTiles(_:)), target: self)
+        view.addItem(.separator())
+        add(view, "Toon Claude", #selector(BrowserWindow.toggleClaude(_:)), "j")
+        add(view, "Vraag Claude over deze pagina", #selector(BrowserWindow.askClaude(_:)), "j", [.command, .shift])
         view.addItem(.separator())
         add(view, "Zoom in", #selector(BrowserWindow.zoomInPage(_:)), "+")
         add(view, "Zoom uit", #selector(BrowserWindow.zoomOutPage(_:)), "-")

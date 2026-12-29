@@ -18,6 +18,7 @@ Dit bouwt de app, zet hem in Programma's en opent hem. De eerste keer kan macOS 
 | Favicons | `Sources/Icons.swift` |
 | Adblocker | `Sources/AdBlocker.swift`, `Sources/FilterList.swift` |
 | Extensies uit Chrome en Safari | `Sources/Extensions.swift`, `Sources/ExtensionList.swift` |
+| Claude als zijpaneel | `Sources/ClaudePanel.swift` |
 | Vandaag als startpagina | `Sources/Today.swift` |
 | Menu's en start | `Sources/App.swift` |
 

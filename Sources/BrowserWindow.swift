@@ -13,7 +13,7 @@ final class BrowserWindow: NSWindowController {
 
     private static let barHeight: CGFloat = 52
     private let sidebarButton = NSButton(), backButton = NSButton(), forwardButton = NSButton(), reloadButton = NSButton()
-    private let shieldButton = NSButton(), starButton = NSButton(), extensionButton = NSButton()
+    private let shieldButton = NSButton(), starButton = NSButton(), extensionButton = NSButton(), claudeButton = NSButton()
     private let lockIcon = NSImageView()
     private let addressBox = ColorView(Look.page, radius: 9)
     private let addressField = AddressField()
@@ -27,6 +27,11 @@ final class BrowserWindow: NSWindowController {
     private let findBar = NSStackView()
     private let findField = NSSearchField()
     private let findResult = NSTextField(labelWithString: "")
+    private let claudeBox = NSStackView()
+    private let claudePage = NSView()
+    private let claudeHandle = ResizeHandle()
+    private var claudeWidth: NSLayoutConstraint!
+    private var claude: Tab?
     private var popover: NSPopover?
     private var previousTyped = ""
     private var statusCounter = 0
@@ -80,6 +85,8 @@ final class BrowserWindow: NSWindowController {
         setUp(extensionButton, "puzzlepiece.extension", "Extensies", #selector(showExtensions(_:)))
         setUp(shieldButton, "shield.lefthalf.filled", "Adblocker", #selector(toggleShield(_:)))
 
+        setUp(claudeButton, "bubble.left.and.bubble.right", "Claude (⌘J)", #selector(toggleClaude(_:)))
+
         addressField.isBordered = false
         addressField.drawsBackground = false
         addressField.focusRingType = .none
@@ -130,7 +137,7 @@ final class BrowserWindow: NSWindowController {
             progressWidth,
         ])
 
-        let bar = NSStackView(views: [sidebarButton, backButton, forwardButton, reloadButton, addressBox, statusLabel, starButton, extensionButton])
+        let bar = NSStackView(views: [sidebarButton, backButton, forwardButton, reloadButton, addressBox, statusLabel, starButton, extensionButton, claudeButton])
         bar.orientation = .horizontal
         bar.spacing = 6
         bar.setCustomSpacing(12, after: reloadButton)
@@ -171,14 +178,38 @@ final class BrowserWindow: NSWindowController {
         pageBox.setContentHuggingPriority(.init(1), for: .vertical)
         pageBox.setContentHuggingPriority(.init(1), for: .horizontal)
 
+        let ask = NSButton(title: "Vraag over deze pagina", target: self, action: #selector(askClaude(_:)))
+        ask.toolTip = "Zet de pagina of je selectie klaar in het bericht. Je verstuurt hem zelf."
+        let fresh = NSButton(), hide = NSButton()
+        setUp(fresh, "square.and.pencil", "Nieuw gesprek", #selector(newClaudeChat(_:)))
+        setUp(hide, "xmark", "Sluit Claude", #selector(toggleClaude(_:)))
+        let space = NSView()
+        space.setContentHuggingPriority(.init(1), for: .horizontal)
+        let claudeBar = NSStackView(views: [ask, space, fresh, hide])
+        claudeBar.orientation = .horizontal
+        claudeBar.spacing = 4
+        claudeBar.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
+        claudePage.wantsLayer = true
+        claudePage.layer?.cornerRadius = 9
+        claudePage.layer?.masksToBounds = true
+        claudePage.setContentHuggingPriority(.init(1), for: .vertical)
+        claudeBox.addArrangedSubview(claudeBar)
+        claudeBox.addArrangedSubview(claudePage)
+        claudeBox.orientation = .vertical
+        claudeBox.alignment = .leading
+        claudeBox.spacing = 0
+        claudeBox.isHidden = true
+        claudeHandle.onDrag = { [weak self] delta in self?.resizeClaude(by: delta) }
+
         let content = ColorView(Look.side)
         content.frame = NSRect(x: 0, y: 0, width: 1320, height: 860)
-        for view in [bar, scroll, right] as [NSView] {
+        for view in [bar, scroll, right, claudeHandle, claudeBox] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
         window.contentView = content
         sidebarWidth = scroll.widthAnchor.constraint(equalToConstant: Store.shared.showsSidebar ? 236 : 0)
+        claudeWidth = claudeBox.widthAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: content.topAnchor),
             bar.heightAnchor.constraint(equalToConstant: Self.barHeight),
@@ -191,7 +222,17 @@ final class BrowserWindow: NSWindowController {
             right.topAnchor.constraint(equalTo: bar.bottomAnchor),
             right.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
             right.leadingAnchor.constraint(equalTo: scroll.trailingAnchor, constant: 8),
-            right.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8),
+            right.trailingAnchor.constraint(equalTo: claudeHandle.leadingAnchor),
+            claudeHandle.widthAnchor.constraint(equalToConstant: 8),
+            claudeHandle.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            claudeHandle.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+            claudeHandle.trailingAnchor.constraint(equalTo: claudeBox.leadingAnchor),
+            claudeBox.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            claudeBox.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
+            claudeBox.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            claudeWidth,
+            claudeBar.widthAnchor.constraint(equalTo: claudeBox.widthAnchor, constant: -8),
+            claudePage.widthAnchor.constraint(equalTo: claudeBox.widthAnchor, constant: -8),
             pageBox.widthAnchor.constraint(equalTo: right.widthAnchor),
         ])
     }
@@ -423,6 +464,7 @@ final class BrowserWindow: NSWindowController {
 
     func blockingChanged() {
         tabs.forEach { $0.blockingChanged() }
+        claude?.blockingChanged()
         refreshBar()
     }
 
@@ -499,6 +541,79 @@ final class BrowserWindow: NSWindowController {
         }
     }
 
+    // MARK: Claude
+
+    private var showsClaude: Bool { !claudeBox.isHidden }
+
+    @objc func toggleClaude(_ sender: Any?) { setClaude(!showsClaude) }
+
+    func setClaude(_ show: Bool) {
+        guard show != showsClaude else { return }
+        claudeBox.isHidden = !show
+        claudeWidth.constant = show ? CGFloat(Store.shared.claudeWidth) : 0
+        claudeButton.contentTintColor = show ? Look.accent : Look.soft
+        if !isPrivate { Store.shared.showsClaude = show }
+        if show {
+            let view = claudeTab().open()
+            if view.superview !== claudePage {
+                view.frame = claudePage.bounds
+                view.autoresizingMask = [.width, .height]
+                claudePage.addSubview(view)
+            }
+            window?.makeFirstResponder(view)
+        } else {
+            window?.makeFirstResponder(active?.webView)
+        }
+    }
+
+    private func claudeTab() -> Tab {
+        if let claude { return claude }
+        let tab = Tab(window: self, url: ClaudePanel.home, isPanel: true)
+        claude = tab
+        return tab
+    }
+
+    private func resizeClaude(by delta: CGFloat) {
+        guard showsClaude, let window else { return }
+        let width = min(max(claudeWidth.constant - delta, 300), max(300, window.frame.width * 0.6))
+        claudeWidth.constant = width
+        Store.shared.claudeWidth = Double(width)
+    }
+
+    @objc func newClaudeChat(_ sender: Any?) { claudeTab().load(ClaudePanel.home) }
+
+    /// Zet de pagina of de selectie klaar in het bericht. Er wordt pas iets verstuurd als je zelf op Enter drukt.
+    @objc func askClaude(_ sender: Any?) {
+        guard let tab = active, let page = tab.webView, let url = tab.pageURL else {
+            showStatus("Open eerst een pagina")
+            return
+        }
+        Task {
+            let raw = try? await page.callAsyncJavaScript(ClaudePanel.readPage, arguments: ["limit": ClaudePanel.maxText], in: nil, contentWorld: .defaultClient)
+            guard let parts = raw as? [String], parts.count == 2, !parts[1].isEmpty else {
+                self.showStatus("Op deze pagina staat geen tekst")
+                return
+            }
+            let text = ClaudePanel.message(kind: parts[0], title: tab.title, url: url.absoluteString, text: parts[1])
+            self.setClaude(true)
+            let view = self.claudeTab().open()
+            for _ in 0..<40 where view.isLoading || view.url == nil { try? await Task.sleep(nanoseconds: 250_000_000) }
+            var filled = false
+            if view.url?.host == "claude.ai" {
+                let result = try? await view.callAsyncJavaScript(ClaudePanel.fillMessage, arguments: ["text": text], in: nil, contentWorld: .defaultClient)
+                filled = result as? Bool ?? false
+            }
+            if filled {
+                self.window?.makeFirstResponder(view)
+            } else {
+                // Bijvoorbeeld als je nog moet inloggen.
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                self.showStatus("Tekst gekopieerd, plak hem met ⌘V")
+            }
+        }
+    }
+
     // MARK: Extensies
 
     @objc func showExtensions(_ sender: Any?) {
@@ -536,6 +651,10 @@ extension BrowserWindow: NSMenuItemValidation {
         case #selector(toggleSidebar(_:)):
             item.title = sidebarWidth.constant == 0 ? "Toon tabs" : "Verberg tabs"
             return true
+        case #selector(toggleClaude(_:)):
+            item.title = showsClaude ? "Verberg Claude" : "Toon Claude"
+            return true
+        case #selector(askClaude(_:)): return active?.pageURL != nil
         case #selector(findNext(_:)), #selector(findPrevious(_:)): return !findBar.isHidden
         default: return true
         }
@@ -560,6 +679,7 @@ extension BrowserWindow: NSWindowDelegate {
             extensions?.didCloseTab(tab, windowIsClosing: true)
             tab.close()
         }
+        claude?.close()
         extensions?.didCloseWindow(self)
         // Pas loslaten nadat macOS klaar is met het sluiten van het venster.
         DispatchQueue.main.async { self.app.windowClosed(self) }

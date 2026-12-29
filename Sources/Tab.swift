@@ -7,6 +7,8 @@ import WebKit
 final class Tab: NSObject {
     unowned let window: BrowserWindow
     let isPrivate: Bool
+    /// Het Claude-paneel gebruikt dezelfde code als een tabblad, maar staat niet in de lijst.
+    let isPanel: Bool
     var isPinned = false
     private(set) var webView: WKWebView?
     private(set) var icon: NSImage?
@@ -20,9 +22,10 @@ final class Tab: NSObject {
     private var blocksAds: Bool?
     private(set) var isMobile = false
 
-    init(window: BrowserWindow, url: URL?, title: String = "") {
+    init(window: BrowserWindow, url: URL?, title: String = "", isPanel: Bool = false) {
         self.window = window
         isPrivate = window.isPrivate
+        self.isPanel = isPanel
         savedURL = url
         savedTitle = title
         super.init()
@@ -79,7 +82,7 @@ final class Tab: NSObject {
         configuration.userContentController = makeContentController()
         if let store = window.privateStore {
             configuration.websiteDataStore = store
-        } else {
+        } else if !isPanel {
             configuration.webExtensionController = ExtensionManager.shared.controller
         }
         configuration.applicationNameForUserAgent = "Version/18.6 Safari/605.1.15"
@@ -113,7 +116,7 @@ final class Tab: NSObject {
 
     private func changed() {
         window.tabChanged(self)
-        if !isPrivate { ExtensionManager.shared.controller.didChangeTabProperties([.title, .URL, .loading], for: self) }
+        if !isPrivate, !isPanel { ExtensionManager.shared.controller.didChangeTabProperties([.title, .URL, .loading], for: self) }
     }
 
     /// Gooit de weergave weg maar houdt het tabblad, bijvoorbeeld bij een vastgezette tab die je sluit.
@@ -270,7 +273,7 @@ extension Tab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         window.tabChanged(self)
-        guard !showsOwnPage, let url = webView.url, ["http", "https"].contains(url.scheme ?? ""), !Today.isToday(url) else { return }
+        guard !showsOwnPage, let url = webView.url, ["http", "https"].contains(url.scheme ?? ""), !Today.isToday(url), !isPanel else { return }
         if !isPrivate { Store.shared.recordVisit(title: webView.title ?? "", url: url.absoluteString) }
         Task { [weak self] in
             guard let self, let image = await IconStore.shared.fetch(from: webView, isPrivate: self.isPrivate),

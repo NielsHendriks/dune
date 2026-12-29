@@ -57,6 +57,16 @@ final class Store {
         set { UserDefaults.standard.set(newValue, forKey: "tegels") }
     }
 
+    var showsClaude: Bool {
+        get { UserDefaults.standard.bool(forKey: "claude") }
+        set { UserDefaults.standard.set(newValue, forKey: "claude") }
+    }
+
+    var claudeWidth: Double {
+        get { UserDefaults.standard.object(forKey: "claude-breedte") as? Double ?? 400 }
+        set { UserDefaults.standard.set(newValue, forKey: "claude-breedte") }
+    }
+
     var showsSidebar: Bool {
         get { UserDefaults.standard.object(forKey: "zijbalk") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "zijbalk") }
