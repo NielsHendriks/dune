@@ -222,7 +222,7 @@ final class BrowserWindow: NSWindowController {
         }
         askBar.orientation = .horizontal
         askBar.spacing = 8
-        askBar.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 8, right: 0)
+        askBar.edgeInsets = NSEdgeInsets(top: 2, left: 6, bottom: 10, right: 0)
         askBar.isHidden = true
 
         let right = NSStackView(views: [askBar, controlBar, findBar, pageBox])
