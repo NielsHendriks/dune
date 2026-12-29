@@ -6,6 +6,11 @@ enum ClaudePanel {
     static let home = URL(string: "https://claude.ai/new")!
     static let maxText = 8000
 
+    static func isOwn(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return true }
+        return ["claude.ai", "claude.com", "anthropic.com", "accounts.google.com", "appleid.apple.com", "login.microsoftonline.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
     /// Pakt de geselecteerde tekst, of anders de tekst van de hele pagina.
     static let readPage = """
     const chosen = String(getSelection() || '').trim();

@@ -22,6 +22,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var closedURLs: [URL] = []
     private lazy var folderFiller = FolderFiller(app: self)
     private var isQuitting = false
+    private var isRestoring = false
+    private var hasLaunched = false
+    private var saveWaits = false
+    private var waitingURLs: [URL] = []
+    private var historyWindow: HistoryWindow?
+    private let sitesMenu = NSMenu(title: "Sites met eigen instellingen")
     private var bookmarkWindow: BookmarkWindow?
     private let bookmarkMenu = NSMenu(title: "Bladwijzers")
     private let historyMenu = NSMenu(title: "Geschiedenis")
@@ -33,23 +39,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ExtensionManager.shared.app = self
         ClaudeControl.shared.app = self
         ClaudeControl.shared.start()
+        Downloads.shared.onChange = { [weak self] in self?.windows.forEach { $0.downloadsChanged() } }
+        Store.shared.onProblem = { [weak self] text in (self?.currentWindow ?? self?.windows.last)?.showStatus(text) }
+        Updater.shared.obstacle = { Downloads.shared.isBusy ? "Er loopt nog een download. Probeer het opnieuw als die klaar is." : nil }
         Downloads.shared.onStatus = { [weak self] text in (self?.currentWindow ?? self?.windows.last)?.showStatus(text) }
         Updater.shared.onStatus = Downloads.shared.onStatus
-        Updater.shared.openPage = { [weak self] url in (self?.normalWindow ?? self?.openWindow(empty: true))?.addTab(url, select: true) }
+        Updater.shared.openPage = { [weak self] url in self?.mainWindow().addTab(url, select: true) }
         AdBlocker.shared.onChange = { [weak self] in self?.windows.forEach { $0.blockingChanged() } }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let special = !event.modifierFlags.intersection([.command, .control, .option]).isEmpty
             return special && MainActor.assumeIsolated { ExtensionManager.shared.handle(event) } ? nil : event
         }
-        if windows.isEmpty { restore() }
+        Task {
+            // Eerst de bewaarde adblockregels en extensies, zodat ze ook op de eerste pagina werken. Nooit langer dan een seconde.
+            let ready = Task { await AdBlocker.shared.loadCompiled(); await ExtensionManager.shared.loadAll() }
+            await Self.wait(for: ready, seconds: 1)
+            if normalWindows.isEmpty { restore() }
+            hasLaunched = true
+            waitingURLs.forEach { mainWindow().addTab($0, select: true) }
+            waitingURLs = []
+            await ready.value
+            await AdBlocker.shared.refreshIfNeeded()
+            await ExtensionManager.shared.updateAll()
+        }
         NSApp.activate(ignoringOtherApps: true)
         Updater.shared.reportLastFailure()
         Task { await Updater.shared.checkQuietly() }
-        Task { await AdBlocker.shared.start() }
-        Task {
-            await ExtensionManager.shared.loadAll()
-            await ExtensionManager.shared.updateAll()
+        // Geluid heeft geen eigen seintje in WebKit, dus kijken we elke twee seconden naar de geladen tabbladen.
+        let sound = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.windows.forEach { window in window.tabs.forEach { $0.updateSound() } } }
         }
+        sound.tolerance = 0.5
+        Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in Task { @MainActor in await self?.sleepIdleTabs() } }
         // Dune kan dagen openstaan, dus ook tussendoor kijken.
         Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
             Task { @MainActor in
@@ -60,42 +81,97 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func restore() {
-        let window = openWindow(empty: true)
-        var selected: Tab?
-        for saved in Store.shared.session {
-            guard let url = URL(string: saved.url) else { continue }
-            let tab = window.addTab(url, title: saved.title, pinned: saved.isPinned, select: false)
-            if saved.isActive { selected = tab }
+    private static func wait(for work: Task<Void, Never>, seconds: Double) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            var isDone = false
+            func finish() { if !isDone { isDone = true; continuation.resume() } }
+            Task { @MainActor in await work.value; finish() }
+            Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)); finish() }
         }
-        if let selected { window.select(selected) } else { window.newTab() }
-        if Store.shared.showsClaude { window.setClaude(true) }
     }
 
-    private func saveSession(_ window: BrowserWindow?) {
-        guard let window else { return }
-        Store.shared.session = window.tabs.compactMap { tab in
-            guard let url = tab.pageURL?.absoluteString else { return nil }
-            return SavedTab(url: url, title: tab.title, isPinned: tab.isPinned, isActive: window.active === tab)
+    /// Tabbladen die je een uur niet hebt bekeken, geven hun geheugen vrij.
+    private func sleepIdleTabs() async {
+        guard Store.shared.sleepsTabs else { return }
+        for window in windows {
+            for tab in window.tabs where tab.webView != nil && Date().timeIntervalSince(tab.lastActive) > 3600 { _ = await tab.sleep() }
         }
+    }
+
+    /// Zet de tabbladen van de vorige keer terug. Alleen het tabblad in beeld laadt meteen.
+    private func restore() {
+        isRestoring = true
+        defer { isRestoring = false }
+        for saved in Store.shared.session.windows where !saved.isEmpty {
+            let window = openWindow(empty: true)
+            var selected: Tab?
+            for item in saved {
+                guard let url = URL(string: item.url), ["http", "https", "file"].contains(url.scheme ?? "") else { continue }
+                let tab = window.addTab(url, title: item.title, pinned: item.isPinned, select: false)
+                if item.isActive { selected = tab }
+            }
+            if let selected { window.select(selected) } else { window.newTab() }
+        }
+        if normalWindows.isEmpty { openWindow() }
+        if Store.shared.showsClaude { normalWindows.last?.setClaude(true) }
+    }
+
+    /// Het venster om in te werken; zet eerst je tabbladen terug als er geen venster meer open is.
+    func mainWindow() -> BrowserWindow {
+        if normalWindows.isEmpty { restore() }
+        return normalWindow ?? openWindow(empty: true)
+    }
+
+    private func saveSession() {
+        // Zonder gewoon venster blijft de laatste stand staan.
+        guard !normalWindows.isEmpty else { return }
+        Store.shared.session = SavedSession(windows: normalWindows.map { window in
+            window.tabs.compactMap { tab in
+                guard let url = tab.pageURL, ["http", "https", "file"].contains(url.scheme ?? "") else { return nil }
+                return SavedTab(url: url.absoluteString, title: tab.title, isPinned: tab.isPinned, isActive: window.active === tab)
+            }
+        })
+    }
+
+    /// Kort na elke wijziging bewaren, zodat ook na een crash alles terugkomt.
+    func sessionChanged() {
+        guard !isRestoring, !isQuitting, hasLaunched, !saveWaits else { return }
+        saveWaits = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            self.saveWaits = false
+            if !self.isQuitting { self.saveSession() }
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard Downloads.shared.isBusy else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Er loopt nog een download"
+        alert.informativeText = "Als je Dune nu stopt, wordt die afgebroken."
+        alert.addButton(withTitle: "Blijf open")
+        alert.addButton(withTitle: "Stop toch")
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        saveSession()
         isQuitting = true
         ClaudeControl.shared.shutDown()
-        saveSession(normalWindow)
+        Store.shared.flush()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if windows.isEmpty { restore() }
+        if windows.isEmpty, hasLaunched { restore() }
         return true
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls {
-            if let window = normalWindow { window.addTab(url, select: true); window.window?.makeKeyAndOrderFront(nil) }
-            else { openWindow(empty: true).addTab(url, select: true) }
-        }
+        // Bij het opstarten komt de link eerder binnen dan je oude tabbladen.
+        guard hasLaunched else { waitingURLs += urls; return }
+        let window = mainWindow()
+        urls.forEach { window.addTab($0, select: true) }
+        window.window?.makeKeyAndOrderFront(nil)
     }
 
     // MARK: Vensters
@@ -122,32 +198,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func windowWillClose(_ window: BrowserWindow) {
-        // Het laatste venster bepaalt welke tabs de volgende keer terugkomen.
-        if !isQuitting, !window.isPrivate, normalWindows.count == 1 { saveSession(window) }
+        guard !isQuitting, !window.isPrivate else { return }
+        // Het laatste venster komt de volgende keer terug; van een ander venster kun je de tabbladen heropenen.
+        if normalWindows.count == 1 { saveSession() } else { closedURLs += window.tabs.compactMap { $0.pageURL } }
     }
 
-    func windowClosed(_ window: BrowserWindow) { windows.removeAll { $0 === window } }
+    func windowClosed(_ window: BrowserWindow) {
+        windows.removeAll { $0 === window }
+        sessionChanged()
+    }
 
     // MARK: Menuopdrachten
 
-    @objc func newTab(_ sender: Any?) { if let window = currentWindow { window.newTab() } else { openWindow() } }
-    @objc func newBrowserWindow(_ sender: Any?) { openWindow() }
+    @objc func newTab(_ sender: Any?) {
+        let window = currentWindow ?? mainWindow()
+        window.window?.makeKeyAndOrderFront(nil)
+        window.newTab()
+    }
+    @objc func newBrowserWindow(_ sender: Any?) { if normalWindows.isEmpty { restore() } else { openWindow() } }
     @objc func newPrivateWindow(_ sender: Any?) { openWindow(isPrivate: true) }
 
     @objc func reopenTab(_ sender: Any?) {
         guard let url = closedURLs.popLast() else { return }
-        (normalWindow ?? openWindow(empty: true)).addTab(url, select: true)
+        mainWindow().addTab(url, select: true)
     }
 
     @objc func openFile(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        if panel.runModal() == .OK, let url = panel.url { (normalWindow ?? openWindow(empty: true)).addTab(url, select: true) }
+        if panel.runModal() == .OK, let url = panel.url { mainWindow().addTab(url, select: true) }
     }
 
     @objc func openSavedPage(_ sender: NSMenuItem) {
         guard let text = sender.representedObject as? String, let url = URL(string: text) else { return }
-        if let tab = currentWindow?.active { tab.load(url) } else { openWindow(empty: true).addTab(url, select: true) }
+        let window = currentWindow ?? mainWindow()
+        window.window?.makeKeyAndOrderFront(nil)
+        if let tab = window.active { tab.load(url) } else { window.addTab(url, select: true) }
     }
 
     @objc func showBookmarks(_ sender: Any?) {
@@ -156,7 +242,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.present()
     }
 
-    func bookmarksChanged() { bookmarkWindow?.reload() }
+    func bookmarksChanged() { bookmarkWindow?.changedElsewhere() }
+
+    @objc func showHistory(_ sender: Any?) {
+        let window = historyWindow ?? HistoryWindow(app: self)
+        historyWindow = window
+        window.present()
+    }
+
+    @objc func toggleSuggestions(_ sender: Any?) { Store.shared.asksEngine.toggle() }
+    @objc func toggleSafariBookmarks(_ sender: Any?) {
+        Store.shared.showsSafariBookmarks.toggle()
+        windows.forEach { window in window.tabs.forEach { if $0.pageURL == nil, $0.webView != nil, !$0.isPrivate { $0.showStartPage() } } }
+    }
+    @objc func toggleSleep(_ sender: Any?) { Store.shared.sleepsTabs.toggle() }
+
+    @objc func resetSite(_ sender: NSMenuItem) {
+        guard let site = sender.representedObject as? String else { return }
+        SiteRights.reset(site)
+        currentWindow?.showStatus("Instellingen voor \(site) zijn gewist")
+    }
 
     @objc func chooseEngine(_ sender: NSMenuItem) {
         if let engine = SearchEngine(rawValue: sender.title) { Store.shared.engine = engine }
@@ -201,13 +306,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc func showDownloads(_ sender: Any?) { NSWorkspace.shared.open(Downloads.folder) }
     @objc func selectTabNumber(_ sender: NSMenuItem) { currentWindow?.selectNumber(sender.tag) }
 
     @objc func clearData(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "Geschiedenis en sitegegevens wissen?"
-        alert.informativeText = "Je geschiedenis, cookies, cache en bewaarde favicons in Dune verdwijnen. Je wordt op sites uitgelogd. Bladwijzers, tabs en extensies blijven staan. Dit kun je niet ongedaan maken."
+        alert.informativeText = "Je geschiedenis, cookies, cache en bewaarde sitepictogrammen in Dune verdwijnen. Je wordt op sites uitgelogd. Bladwijzers, open tabbladen en extensies blijven staan. Dit kun je niet ongedaan maken."
         alert.addButton(withTitle: "Annuleer")
         alert.addButton(withTitle: "Wis gegevens")
         guard alert.runModal() == .alertSecondButtonReturn else { return }
@@ -247,6 +351,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(claudeMenu, "Trek toegang tot alle sites in", #selector(forgetClaudeSites(_:)), target: self)
         submenu(appMenu, claudeMenu)
         submenu(appMenu, engineMenu)
+        submenu(appMenu, sitesMenu)
+        add(appMenu, "Suggesties van de zoekmachine", #selector(toggleSuggestions(_:)), target: self)
+        add(appMenu, "Laat ongebruikte tabbladen slapen", #selector(toggleSleep(_:)), target: self)
         add(appMenu, "Adblocker", #selector(toggleAdBlocker(_:)), target: self)
         add(appMenu, "Werk adblocker bij", #selector(updateAdBlocker(_:)), target: self)
         add(appMenu, "Werk extensies bij", #selector(updateExtensions(_:)), target: self)
@@ -295,13 +402,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(view, "Laad opnieuw", #selector(BrowserWindow.reloadPage(_:)), "r")
         add(view, "Laad opnieuw zonder cache", #selector(BrowserWindow.reloadWithoutCache(_:)), "r", [.command, .shift])
         view.addItem(.separator())
-        add(view, "Verberg tabs", #selector(BrowserWindow.toggleSidebar(_:)), "s", [.command, .control])
-        add(view, "Vastgezette tabs als tegels", #selector(toggleTiles(_:)), target: self)
+        add(view, "Verberg tabbladen", #selector(BrowserWindow.toggleSidebar(_:)), "s", [.command, .control])
+        add(view, "Vastgezette tabbladen als tegels", #selector(toggleTiles(_:)), target: self)
         view.addItem(.separator())
         add(view, "Toon Claude", #selector(BrowserWindow.toggleClaude(_:)), "j")
         add(view, "Vraag Claude over deze pagina", #selector(BrowserWindow.askClaude(_:)), "j", [.command, .shift])
         view.addItem(.separator())
+        add(view, "Agenda", #selector(BrowserWindow.showAgenda(_:)), "k", [.command, .option])
+        add(view, "Downloads", #selector(BrowserWindow.showDownloads(_:)), "l", [.command, .option])
+        add(view, "Extensies", #selector(BrowserWindow.showExtensions(_:)), "e", [.command, .shift])
+        view.addItem(.separator())
         add(view, "Zoom in", #selector(BrowserWindow.zoomInPage(_:)), "+")
+        // Ook zonder Shift, zoals in andere browsers.
+        let plain = add(view, "Zoom in", #selector(BrowserWindow.zoomInPage(_:)), "=")
+        plain.isHidden = true
+        plain.allowsKeyEquivalentWhenHidden = true
         add(view, "Zoom uit", #selector(BrowserWindow.zoomOutPage(_:)), "-")
         add(view, "Ware grootte", #selector(BrowserWindow.zoomResetPage(_:)), "0")
         view.addItem(.separator())
@@ -318,6 +433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bookmarkMenu.delegate = self
         submenu(main, bookmarkMenu)
         engineMenu.delegate = self
+        sitesMenu.delegate = self
         // Vooraf vullen, zodat de sneltoetsen meteen werken.
         [historyMenu, bookmarkMenu, engineMenu].forEach { menuNeedsUpdate($0) }
 
@@ -325,6 +441,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(tabMenu, "Zet tabblad vast", #selector(BrowserWindow.togglePin(_:)), "d", [.command, .shift])
         add(tabMenu, "Volgend tabblad", #selector(BrowserWindow.nextTab(_:)), "\t", .control)
         add(tabMenu, "Vorig tabblad", #selector(BrowserWindow.previousTab(_:)), "\u{19}", [.control, .shift])
+        for (key, action) in [("]", #selector(BrowserWindow.nextTab(_:))), ("[", #selector(BrowserWindow.previousTab(_:)))] {
+            let item = add(tabMenu, "Wissel van tabblad", action, key, [.command, .shift])
+            item.isHidden = true
+            item.allowsKeyEquivalentWhenHidden = true
+        }
+        add(tabMenu, "Demp tabblad", #selector(BrowserWindow.toggleMute(_:)), "m", [.command, .control])
         tabMenu.addItem(.separator())
         for number in 1...9 {
             let title = number == 9 ? "Laatste tabblad" : "Tabblad \(number)"
@@ -334,8 +456,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let windowMenu = NSMenu(title: "Venster")
         add(windowMenu, "Minimaliseer", #selector(NSWindow.performMiniaturize(_:)), "m")
-        add(windowMenu, "Extensies", #selector(BrowserWindow.showExtensions(_:)), "e", [.command, .shift])
-        add(windowMenu, "Downloads", #selector(showDownloads(_:)), "l", [.command, .option], target: self)
         submenu(main, windowMenu)
 
         NSApp.mainMenu = main
@@ -351,6 +471,9 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(togglePasswordClick(_:)): item.state = Passwords.opensOnClick ? .on : .off
         case #selector(toggleControl(_:)): item.state = ClaudeControl.shared.isEnabled ? .on : .off
         case #selector(forgetClaudeSites(_:)): return ClaudeControl.shared.hasSites
+        case #selector(toggleSuggestions(_:)): item.state = Store.shared.asksEngine ? .on : .off
+        case #selector(toggleSafariBookmarks(_:)): item.state = Store.shared.showsSafariBookmarks ? .on : .off
+        case #selector(toggleSleep(_:)): item.state = Store.shared.sleepsTabs ? .on : .off
         case #selector(reopenTab(_:)): return !closedURLs.isEmpty
         default: break
         }
@@ -401,13 +524,22 @@ extension AppDelegate: NSMenuDelegate {
         } else if menu === bookmarkMenu {
             add(menu, "Voeg bladwijzer toe", #selector(BrowserWindow.toggleBookmark(_:)), "d")
             add(menu, "Beheer bladwijzers", #selector(showBookmarks(_:)), "b", [.command, .option], target: self)
+            add(menu, "Toon Safari-bladwijzers op de startpagina", #selector(toggleSafariBookmarks(_:)), target: self)
             menu.addItem(.separator())
             fill(menu, folder: "")
         } else if menu === historyMenu {
             add(menu, "Vorige pagina", #selector(BrowserWindow.goBackPage(_:)), "[")
             add(menu, "Volgende pagina", #selector(BrowserWindow.goForwardPage(_:)), "]")
+            add(menu, "Toon alle geschiedenis", #selector(showHistory(_:)), "y", target: self)
             menu.addItem(.separator())
             addPages(Array(Store.shared.history.prefix(30)), to: menu)
+        } else if menu === sitesMenu {
+            let list = SiteRights.overview()
+            if list.isEmpty { add(menu, "Nog geen", nil) }
+            for item in list.prefix(60) {
+                let entry = add(menu, "Wis \(item.site): \(item.text)", #selector(resetSite(_:)), target: self)
+                entry.representedObject = item.site
+            }
         }
     }
 }

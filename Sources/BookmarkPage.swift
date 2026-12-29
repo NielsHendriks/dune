@@ -20,13 +20,13 @@ section{display:flex;flex-direction:column;min-width:0;background:var(--page);ma
 .i{flex:none;width:20px;height:20px;border-radius:5px;object-fit:contain;display:grid;place-items:center;font-size:11px;font-weight:600;color:#fff}.t{flex:1;min-width:0}.t b,.t small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.t b{font-weight:500}.t small{color:var(--soft);font-size:12px}
 .r button{opacity:0;padding:3px 9px}.r:hover button,.r:focus-within button,.r.on button{opacity:1}
 .none{padding:56px 24px;text-align:center;color:var(--soft)}.none p{margin:0 auto 16px;max-width:360px;font-size:14px}
-#toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:none;align-items:center;gap:12px;background:var(--text);color:var(--page);border-radius:9px;padding:8px 8px 8px 16px;max-width:92%}#toast button{background:none;border-color:transparent;color:inherit;font-weight:600;text-decoration:underline}
+#toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:none;align-items:center;gap:12px;background:var(--text);color:var(--page);border-radius:9px;padding:8px 8px 8px 16px;max-width:92%;width:max-content;white-space:nowrap}#toast button{background:none;border-color:transparent;color:inherit;font-weight:600;text-decoration:underline}
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--page);color:var(--text);padding:20px;width:400px;box-shadow:0 18px 50px #0006}dialog::backdrop{background:#0005}dialog h2{font-size:15px;margin:0 0 14px}dialog label{display:block;color:var(--soft);margin-bottom:12px}dialog input,dialog select{display:block;width:100%;height:32px;margin-top:4px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--page);color:var(--text)}
 .err{color:var(--accent);min-height:18px;margin:0 0 10px}.end{display:flex;justify-content:flex-end;gap:8px}.pick{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}.pick button{text-align:left;padding:9px 12px}
 </style>
 <aside id="folders" aria-label="Mappen"></aside>
 <section><div class="bar"><input id="q" type="search" placeholder="Zoek in bladwijzers" aria-label="Zoek in bladwijzers"><button id="add">Voeg toe</button><button id="imp">Importeer</button><button id="exp">Exporteer</button></div>
-<div class="head"><h1 id="title"></h1><button id="sort">Sorteer op naam</button><button id="ren">Hernoem</button><button id="del">Verwijder map</button></div>
+<div class="head"><h1 id="title"></h1><button id="sort">Sorteer op naam</button><button id="ren">Hernoem</button><button id="del">Verwijder map</button><button id="all">Verwijder alles</button></div>
 <div id="list" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Bladwijzers"></div><div id="toast" role="status"><span></span><button>Ongedaan maken</button></div></section>
 <dialog id="dlg"></dialog>
 <script>
@@ -36,7 +36,7 @@ let data = { pages: [], folders: [] }, folder = ALL, picked = new Set(), anchor 
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const nameOf = (p) => p.slice(p.lastIndexOf('/') + 1), host = (u) => { try { return new URL(u).host.replace(/^www\./, '') || u; } catch { return u; } };
 const svg = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); for (const [k, v] of Object.entries({ width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.9, 'stroke-linejoin': 'round', 'aria-hidden': true })) s.setAttribute(k, v); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', d); s.append(p); return s; };
-const COLORS = ['#b5532f', '#96690f', '#3d6a9e', '#55733f', '#a33d50', '#7d5a94', '#3f7672'];
+const COLORS = ['#b5532f', '#96690f', '#3d6a9e', '#a33d50', '#7d5a94'];
 
 function folderRow(path, label, count, depth, icon) {
   const b = el('button', { className: 'f' + (folder === path ? ' on' : ''), title: label }, svg(icon), el('span', { textContent: label }), el('small', { textContent: count || '' }));
@@ -69,7 +69,7 @@ function draw() {
   shown = data.pages.filter((p) => words.length ? words.every((w) => norm(p.title + ' ' + p.url + ' ' + p.folder).includes(w)) : folder === ALL || p.folder === folder);
   const urls = new Set(shown.map((p) => p.url)); for (const u of picked) if (!urls.has(u)) picked.delete(u);
   $('title').textContent = words.length ? (shown.length === 1 ? '1 resultaat' : shown.length + ' resultaten') : folder === ALL ? 'Alle bladwijzers' : folder ? nameOf(folder) : 'Zonder map';
-  const real = !words.length && folder !== ALL; $('sort').hidden = !real || shown.length < 2; $('ren').hidden = $('del').hidden = !real || !folder;
+  const real = !words.length && folder !== ALL; $('sort').hidden = !real || shown.length < 2; $('ren').hidden = $('del').hidden = !real || !folder; $('all').hidden = words.length || folder !== ALL || !(data.pages.length || data.folders.length);
   drawList(!!words.length);
 }
 function drawList(searching) {
@@ -88,7 +88,7 @@ function drawList(searching) {
     r.append(icon, el('div', { className: 't' }, el('b', { textContent: p.title || h }), el('small', { textContent: h + (p.folder && (searching || folder === ALL) ? ' in ' + p.folder.replaceAll('/', ' › ') : '') })), edit);
     r.onclick = (e) => pick(p.url, e); r.ondblclick = () => ask({ kind: 'open', urls: [p.url] });
     r.ondragstart = (e) => { if (!picked.has(p.url)) { picked = new Set([p.url]); mark(); } e.dataTransfer.setData('text/uri-list', p.url); e.dataTransfer.effectAllowed = 'move'; };
-    if (!searching && folder !== ALL) { r.ondragover = (e) => { e.preventDefault(); r.classList.add('above'); }; r.ondragleave = () => r.classList.remove('above'); r.ondrop = (e) => { e.preventDefault(); r.classList.remove('above'); if (picked.size && !picked.has(p.url)) change({ kind: 'move', urls: [...picked], folder, before: p.url }); }; }
+    if (!searching && folder !== ALL) { r.ondragover = (e) => { if (e.dataTransfer.types.includes('dune/folder')) return; e.preventDefault(); r.classList.add('above'); }; r.ondragleave = () => r.classList.remove('above'); r.ondrop = (e) => { e.preventDefault(); e.stopPropagation(); r.classList.remove('above'); if (e.dataTransfer.types.includes('dune/folder')) return; if (picked.size && !picked.has(p.url)) change({ kind: 'move', urls: [...picked], folder, before: p.url }); }; }
     return r;
   }));
   list.scrollTop = y; loadIcons();
@@ -128,6 +128,7 @@ const renameFolder = (path) => dialog('Map hernoemen', [{ name: 'name', label: '
 $('add').onclick = () => dialog('Bladwijzer toevoegen', [{ name: 'url', label: 'Adres' }, { name: 'title', label: 'Naam' }, { name: 'folder', label: 'Map', value: here(), options: folderOptions() }], 'Voeg toe', (v) => change({ kind: 'add', ...v }, 'Toegevoegd'));
 $('ren').onclick = () => renameFolder(folder);
 $('del').onclick = () => { const n = data.pages.filter((p) => p.folder === folder || p.folder.startsWith(folder + '/')).length, name = nameOf(folder); change({ kind: 'deleteFolder', path: folder }, `Map ${name} verwijderd` + (n ? `, met ${n} ${n === 1 ? 'bladwijzer' : 'bladwijzers'}` : '')); };
+$('all').onclick = () => { const n = data.pages.length; change({ kind: 'removeAll' }, n === 1 ? 'De bladwijzer is verwijderd' : `Alle ${n} bladwijzers verwijderd`); };
 $('sort').onclick = () => change({ kind: 'sort', folder }, 'Gesorteerd op naam');
 $('exp').onclick = async () => { const r = await ask({ kind: 'export' }); if (r.saved) toast('Bladwijzers bewaard als bestand', false); };
 $('imp').onclick = importDialog;
@@ -142,6 +143,10 @@ async function importDialog() {
   const no = el('button', { textContent: 'Annuleer' }); no.onclick = () => d.close();
   d.replaceChildren(el('h2', { textContent: 'Bladwijzers importeren' }), box, el('p', { style: 'color:var(--soft);margin:0 0 12px', textContent: 'In Safari maak je het bestand via Archief > Exporteer. Wat je al hebt, komt er niet dubbel in.' }), err, el('div', { className: 'end' }, no)); d.showModal();
 }
+// Onder de laatste regel loslaten zet de bladwijzer achteraan.
+const toEnd = (e) => folder !== ALL && !$('q').value && picked.size && !e.dataTransfer.types.includes('dune/folder');
+$('list').ondragover = (e) => { if (e.target === $('list') && toEnd(e)) e.preventDefault(); };
+$('list').ondrop = (e) => { if (e.target === $('list') && toEnd(e)) { e.preventDefault(); change({ kind: 'move', urls: [...picked], folder }); } };
 $('q').oninput = () => { limit = 200; $('list').scrollTop = 0; draw(); };
 $('list').onscroll = () => { const l = $('list'); if (limit < shown.length && l.scrollTop + l.clientHeight > l.scrollHeight - 400) { limit += 200; drawList(!!$('q').value.trim()); } };
 addEventListener('keydown', (e) => {

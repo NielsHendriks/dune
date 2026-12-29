@@ -26,7 +26,8 @@ final class Today: NSObject, WKScriptMessageHandlerWithReply, CLLocationManagerD
       };
       let safari = null;
       const getTree = async () => {
-        if (!safari) {
+        if (!(await ask({ kind: "safari" }))) safari = [];
+        else if (!safari) {
           safari = [];
           try {
             const r = await fetch("/bookmarks", { headers: { "X-Otto-Token": OTTO.token }, signal: AbortSignal.timeout(4000) });
@@ -68,6 +69,8 @@ final class Today: NSObject, WKScriptMessageHandlerWithReply, CLLocationManagerD
         switch kind {
         case "bookmarks":
             return (Store.shared.library.tree(), nil)
+        case "safari":
+            return (NSNumber(value: Store.shared.showsSafariBookmarks), nil)
         case "location":
             guard let place = await location() else { return (NSNull(), nil) }
             return ([place.coordinate.latitude, place.coordinate.longitude], nil)

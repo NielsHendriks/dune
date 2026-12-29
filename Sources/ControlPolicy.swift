@@ -2,10 +2,12 @@
 import Foundation
 
 enum ControlPolicy {
-    /// Sites die Claude nooit bedient: zijn eigen omgeving, waar hij anders zijn eigen instellingen kan wijzigen.
+    /// Sites die Claude nooit bedient: zijn eigen omgeving, waar hij anders zijn eigen instellingen kan wijzigen, en banken en DigiD.
     static func isForbidden(_ site: String) -> Bool {
-        let host = site.split(separator: ":").first.map(String.init) ?? site
-        return ["claude.ai", "claude.com", "anthropic.com"].contains { host == $0 || host.hasSuffix("." + $0) }
+        var host = site.split(separator: ":").first.map(String.init) ?? site
+        while host.hasSuffix(".") { host.removeLast() }
+        let banks = ["ing.nl", "rabobank.nl", "abnamro.nl", "snsbank.nl", "asnbank.nl", "regiobank.nl", "knab.nl", "bunq.com", "triodos.nl", "revolut.com", "digid.nl", "mijnoverheid.nl"]
+        return (banks + ["claude.ai", "claude.com", "anthropic.com"]).contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     /// Sitenaam met poort, gelijk aan location.host in de pagina. Nil voor alles behalve http en https.
@@ -22,7 +24,10 @@ enum ControlPolicy {
         "verwijder", "verwijderen", "wis", "wissen", "opzeggen", "annuleer", "bevestig", "bevestigen", "akkoord", "accepteer", "accepteren", "overmaken", "overboeken",
         "installeer", "autoriseer", "goedkeuren", "ondertekenen", "uitnodigen", "inschrijven", "aanmelden", "registreren",
         "buy", "order", "pay", "purchase", "checkout", "reserve", "book", "subscribe", "send", "submit", "post", "publish", "share", "reply", "tweet",
-        "delete", "remove", "erase", "discard", "confirm", "accept", "agree", "approve", "authorize", "transfer", "withdraw", "install", "sign", "invite", "register",
+        "delete", "remove", "erase", "discard", "confirm", "accept", "agree", "approve", "authorize", "withdraw", "install", "sign", "invite", "register",
+        "ja", "yes", "ok", "oke", "doorgaan", "continue", "proceed", "toestaan", "allow", "grant", "opslaan", "bewaar", "bewaren", "save", "archiveer", "archive",
+        "deactiveer", "deactiveren", "deactivate", "disable", "merge", "leegmaken", "uitschrijven", "unsubscribe", "subscription", "abonnement", "apply", "toepassen", "doneer", "donate",
+        "bestelling", "afronden", "abonnee", "abonneer", "stopzetten", "beëindig", "beëindigen", "meld", "terugbetalen", "terugbetaling", "refund", "indienen", "doorsturen", "forward", "legen", "transfer", "cancel",
         "bestätigen", "kaufen", "bezahlen", "löschen", "senden", "absenden", "acheter", "payer", "envoyer", "supprimer", "confirmer",
     ]
 
@@ -41,7 +46,7 @@ enum ControlPolicy {
     const D = window.__dune || (window.__dune = { map: new Map(), ids: new WeakMap(), next: 1 });
     const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
     const secret = (e) => e.matches('input') && (e.type === 'password' || D.ids.get(e)?.secret || /(^|\s)(cc-|one-time-code|current-password|new-password)/i.test(e.autocomplete || ''))
-      || /(card.?number|cardnum|cvc|cvv|iban|passw|wachtwoord|pincode)/i.test((e.name || '') + ' ' + (e.id || ''));
+      || /(card.?number|cardnum|cvc|cvv|iban|passw|wachtwoord|pincode|credit.?card|kaartnummer|security.?code|one.?time)|(^|[^a-z])(otp|totp|mfa|2fa|bsn|pwd|ssn)([^a-z]|$)/i.test((e.name || '') + ' ' + (e.id || ''));
     const nameOf = (e) => {
       const by = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map((i) => i && e.getRootNode().getElementById?.(i)?.textContent).filter(Boolean).join(' ');
       const own = e.matches('input,select,textarea') ? '' : e.innerText || e.textContent;
@@ -56,6 +61,27 @@ enum ControlPolicy {
     const searchy = (e) => e.matches('input[type=search],[role=searchbox]') || !!e.closest('form[role=search],[role=search],search') || /^(q|s|search|query|zoek|zoeken|zoekterm)$/i.test(e.name || '')
       || !!(e.form && e.form.method === 'get' && e.form.querySelector('input[type=search],input[name=q],input[name=s]'));
     const submits = (e) => { const b = e.closest('button,input[type=submit],input[type=image]'); return !!(b && b.form && (b.type === 'submit' || b.type === 'image')); };
+    // Waar een klik heen gaat: de link of het formulier.
+    const targetOf = (e) => {
+      const a = e.closest('a[href]'); if (a) return a.href;
+      if (submits(e)) { const b = e.closest('button,input'); return b.hasAttribute('formaction') ? b.formAction : (b.form.getAttribute('action') ? new URL(b.form.getAttribute('action'), location.href).href : location.href); }
+      if (e.matches('input,select,textarea') && e.form?.getAttribute('action')) return new URL(e.form.getAttribute('action'), location.href).href;
+      return '';
+    };
+    """#
+
+    /// Bedekt tijdens een schermafbeelding wat Claude niet mag lezen.
+    static let cover = shared + #"""
+    if (!on) { for (const [e, old] of D.covered || []) e.style.setProperty('visibility', old[0], old[1]); D.covered = []; return { ok: true }; }
+    D.covered = [];
+    const other = (f) => { try { return !f.contentDocument; } catch { return true; } };
+    for (const e of document.querySelectorAll('input,iframe,frame,embed,object')) {
+      if (e.matches('input') ? !secret(e) : !other(e)) continue;
+      D.covered.push([e, [e.style.getPropertyValue('visibility'), e.style.getPropertyPriority('visibility')]]);
+      e.style.setProperty('visibility', 'hidden', 'important');
+    }
+    await new Promise((r) => setTimeout(r, 60));
+    return { ok: true };
     """#
 
     static let read = shared + #"""
@@ -84,18 +110,19 @@ enum ControlPolicy {
     };
     walk(document);
     const text = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+    if (lines.length >= 400) lines.push('(Er zijn meer onderdelen; alleen de eerste 400 staan hier.)');
     return { title: document.title, text: text.slice(offset, offset + 20000), length: text.length, items: lines.join('\n') };
     """#
 
     static let describe = shared + #"""
     const e = find(ref);
     if (!e) return { error: 'gone' };
-    return { name: nameOf(e), role: roleOf(e), secret: !!secret(e), submits: submits(e), search: !!searchy(e) };
+    return { name: nameOf(e), role: roleOf(e), secret: !!secret(e), submits: submits(e), search: !!searchy(e), target: targetOf(e), acts: e.matches('select') && (!!e.onchange || e.hasAttribute('onchange')) };
     """#
 
     static let click = shared + #"""
     const e = find(ref);
-    if (!e || nameOf(e) !== name) return { error: 'gone' };
+    if (!e || nameOf(e) !== name || targetOf(e) !== target) return { error: 'gone' };
     if (e.disabled) return { error: 'disabled' };
     e.scrollIntoView({ block: 'center', inline: 'center' });
     const r = e.getBoundingClientRect(), o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0 };

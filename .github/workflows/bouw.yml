@@ -2,20 +2,38 @@ name: Bouw
 on: [push, workflow_dispatch]
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: macos-15-intel # De arm-Macs van GitHub zijn vaak bezet.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: |
-          xcrun swiftc -parse-as-library Sources/Logic.swift Sources/FilterList.swift Sources/Safety.swift Sources/Bookmarks.swift Tests/*.swift -o /tmp/test
+          xcrun swiftc -parse-as-library Sources/Logic.swift Sources/FilterList.swift Sources/Safety.swift Sources/Bookmarks.swift Sources/Suggest.swift Tests/*.swift -o /tmp/test
           /tmp/test | tee /tmp/uitslag && grep -q "alles goed" /tmp/uitslag
       - run: bash bouw.sh --alleen-bouwen || { cat build/bouwlog.txt; exit 1; }
-      - run: |
-          build/Dune.app/Contents/MacOS/Dune & pid=$!
-          sleep 20
-          kill -0 $pid
-          screencapture -x build/scherm.png || true
-          kill $pid
+      - name: Tabbladen komen terug na een crash
+        run: |
+          foto() { screencapture -x "build/$1.png" || true; if [ "${{ github.ref_name }}" != main ]; then sips -s format jpeg -s formatOptions 45 -Z 1300 "build/$1.png" --out /tmp/$1.jpg >/dev/null && echo "FOTO $1 $(base64 -i /tmp/$1.jpg | tr -d '\n')"; fi; }
+          sessie="$HOME/Library/Application Support/Dune/sessie.json"
+          open -a "$PWD/build/Dune.app" https://example.com/ && sleep 12
+          open -a "$PWD/build/Dune.app" https://www.wikipedia.org/ && sleep 12
+          foto een
+          pkill -9 -x Dune; sleep 2
+          cat "$sessie"; grep -q example.com "$sessie"; grep -q wikipedia "$sessie"
+          open -a "$PWD/build/Dune.app" https://www.nu.nl/ && sleep 15
+          foto twee
+          grep -q example.com "$sessie"; grep -q nu.nl "$sessie"
+          toets() { osascript -e 'tell application "Dune" to activate' -e "tell application \"System Events\" to $1" || true; sleep "${2:-2}"; }
+          toets 'keystroke "l" using command down' 1; toets 'keystroke "wiki"' 3; foto zoek
+          toets 'key code 125' 1; toets 'key code 36' 5; foto gekozen
+          toets 'keystroke "y" using command down' 4; foto geschiedenis; toets 'keystroke "w" using command down'
+          toets 'keystroke "l" using {command down, option down}' 3; foto downloads; toets 'key code 53'
+          toets 'keystroke "n" using {command down, shift down}' 4; foto prive; toets 'keystroke "w" using command down'
+          toets 'keystroke "b" using {command down, option down}' 4; foto bladwijzers; toets 'keystroke "w" using command down'
+          open -a "$PWD/build/Dune.app" https://paypa1.com/ && sleep 5; foto nep
+          toets 'keystroke "k" using {command down, option down}' 4; foto agenda; toets 'key code 53'
+          pgrep -x Dune
+          pkill -x Dune; sleep 2; ! pgrep -x Dune
+          ls ~/Library/Logs/DiagnosticReports | grep -i dune && exit 1 || true
       - name: Bijwerken vervangt de app en ruimt de oude op
         run: |
           mkdir -p /tmp/plek && cp -R build/Dune.app /tmp/plek/Dune.app && touch /tmp/plek/Dune.app/oud

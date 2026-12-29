@@ -14,7 +14,7 @@ enum Safety {
         "adyen.com", "stripe.com", "klarna.com", "bitvavo.com", "coinbase.com", "binance.com", "claude.ai", "chatgpt.com",
     ]
     private static let baitBrands: Set<String> = ["ing", "rabobank", "rabo", "abnamro", "abn", "sns", "asn", "knab", "bunq", "digid", "belastingdienst", "mijnoverheid", "cjib", "postnl", "dhl", "ideal", "paypal", "icloud", "apple", "microsoft", "bitvavo", "klarna"]
-    private static let baitWords = ["login", "inlog", "veilig", "beveilig", "secure", "security", "verific", "verify", "account", "bevestig", "betaal", "betaling", "factuur", "bankpas", "update", "support", "helpdesk", "toeslag", "terugbetal", "pakket", "bezorg", "activeer", "activat"]
+    private static let baitWords = ["login", "inlog", "veilig", "beveilig", "secure", "security", "verific", "verify", "account", "bevestig", "betaal", "betaling", "betalen", "mijn", "inloggen", "track", "trace", "openstaand", "bevestigen", "herstel", "service", "klant", "factuur", "bankpas", "update", "support", "helpdesk", "toeslag", "terugbetal", "pakket", "bezorg", "activeer", "activat"]
     private static let doubleEndings: Set<String> = ["co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "co.nz", "co.jp", "com.br", "com.tr", "co.za", "com.cn", "com.mx", "co.in", "co.kr"]
 
     static func domain(_ host: String) -> String {
@@ -102,17 +102,25 @@ enum Safety {
         for real in brands + trusted.sorted() where !real.isEmpty {
             let target = name(real)
             // "paypal.com.iets-anders.ru": de echte naam staat er alleen voor de show in.
-            if host.hasPrefix(real + ".") || host.contains("." + real + ".") { return real }
+            if host.hasPrefix(real + ".") || host.contains("." + real + ".") || host.hasPrefix(real + "-") || host.contains("." + real + "-") { return real }
+            // "rabobank.com-login.nl": de naam met een nagemaakt einde erachter.
+            if [".nl-", ".com-", ".net-", ".eu-", ".info-"].contains(where: { host.hasPrefix(target + $0) || host.contains("." + target + $0) }) { return real }
             if label == target || target.count < 3 { continue } // Zelfde naam, ander land: meestal van dezelfde eigenaar.
             let ascii = shown.utf8.count == shown.count
             if shape == skeleton(target), !ascii || target.count > 3 { return real }
         }
         for real in brands {
             let target = name(real)
-            if target.count >= 7, oneEditApart(label, target) { return real }
+            let sameEnding = own.hasSuffix(String(real.dropFirst(target.count)))
+            if target.count >= 7, target.count >= 8 || sameEnding, oneEditApart(label, target) { return real }
+        }
+        // "mijnrabobank.nl" en "wwwpostnl.nl": aan elkaar geschreven.
+        for start in ["mijn", "www"] where label.hasPrefix(start) {
+            let rest = String(label.dropFirst(start.count).drop { $0 == "-" })
+            if rest.count > 2, let real = brands.first(where: { name($0) == rest }) { return real }
         }
         let parts = label.split(separator: "-").map(String.init)
-        if parts.count > 1, let bait = parts.first(where: { baitBrands.contains($0) }), parts.contains(where: { part in baitWords.contains { part.hasPrefix($0) } }) {
+        if parts.count > 1, let bait = parts.first(where: { part in baitBrands.contains(part) || (part.count > 4 && brands.contains { name($0) == part }) }), parts.contains(where: { part in baitWords.contains { part.hasPrefix($0) } }) {
             return brands.first { name($0).hasPrefix(bait) }
         }
         return nil
@@ -120,13 +128,23 @@ enum Safety {
 
     // MARK: Https
 
+    static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
+        a.scheme?.lowercased() == b.scheme?.lowercased() && a.host?.lowercased() == b.host?.lowercased() && a.port == b.port
+    }
+
     /// Adressen in je eigen netwerk, waar http normaal is.
     static func isPrivate(_ host: String) -> Bool {
-        if host == "localhost" || !host.contains(".") || host.contains(":") { return true }
+        if host.contains(":") { return isPrivateIPv6(host) }
+        if host == "localhost" || !host.contains(".") { return true }
         if [".localhost", ".test", ".local", ".internal", ".home.arpa"].contains(where: { host.hasSuffix($0) }) { return true }
         guard Address.isIPv4(host) else { return false }
         let n = host.split(separator: ".").compactMap { Int($0) }
         return n[0] == 127 || n[0] == 10 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && (16...31).contains(n[1])) || (n[0] == 169 && n[1] == 254)
+    }
+
+    private static func isPrivateIPv6(_ host: String) -> Bool {
+        let text = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        return text == "::1" || ["fc", "fd", "fe8", "fe9", "fea", "feb"].contains { text.hasPrefix($0) }
     }
 
     static func secure(_ url: URL) -> URL? {
@@ -141,6 +159,7 @@ enum Safety {
     private static let programs: Set<String> = [
         "dmg", "pkg", "mpkg", "app", "command", "sh", "bash", "zsh", "tool", "terminal", "workflow", "scpt", "applescript", "scptd", "action", "jar", "py", "rb", "pl", "php",
         "mobileconfig", "prefpane", "kext", "plugin", "inetloc", "fileloc", "webloc", "url", "exe", "msi", "bat", "cmd", "ps1", "vbs", "js", "scr", "lnk", "iso", "img", "xip", "crx", "docm", "xlsm", "pptm",
+        "webarchive", "shortcut", "csh", "ksh", "sparseimage", "sparsebundle", "appex", "osax", "service",
     ]
     private static let papers: Set<String> = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "jpg", "jpeg", "png", "gif", "txt", "csv", "mp4", "mp3", "zip"]
 
@@ -185,6 +204,21 @@ enum Safety {
         var names = Set(asked)
         if root["side_panel"] != nil { names.insert("sidePanel") }
         return (names.sorted().compactMap { essential[$0] }, names.sorted().compactMap { optional[$0] })
+    }
+
+    private static let plainRights = [
+        "tabs": "zien welke tabbladen openstaan", "activeTab": "de pagina lezen waarop je haar gebruikt", "cookies": "cookies lezen en aanpassen", "scripting": "pagina's aanpassen",
+        "webRequest": "je netwerkverkeer meelezen", "webRequestBlocking": "je netwerkverkeer aanpassen", "webNavigation": "zien welke pagina's je opent",
+        "declarativeNetRequest": "netwerkverkeer blokkeren", "declarativeNetRequestWithHostAccess": "netwerkverkeer blokkeren en aanpassen", "nativeMessaging": "praten met een programma op je Mac",
+        "clipboardWrite": "je klembord vullen", "clipboardRead": "je klembord lezen", "geolocation": "je locatie opvragen", "contextMenus": "het rechtsklikmenu uitbreiden",
+    ]
+
+    /// Rechten van een extensie in gewone taal. Wat geen uitleg waard is, telt mee als overige technische rechten.
+    static func explain(_ rights: [String]) -> [String] {
+        let harmless: Set<String> = ["storage", "unlimitedStorage", "alarms", "menus"]
+        let list = rights.filter { !harmless.contains($0) }
+        let known = list.compactMap { plainRights[$0] }
+        return known.count < list.count ? known + ["overige technische rechten"] : known
     }
 
     // MARK: Extensie-updates

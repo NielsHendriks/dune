@@ -41,15 +41,28 @@ enum Address {
         if text.isEmpty { return nil }
         let lower = text.lowercased()
 
+        // Een pad naar een bestand op je Mac.
+        if text.hasPrefix("~/") { return URL(fileURLWithPath: NSHomeDirectory() + text.dropFirst()) }
+        if text.hasPrefix("/Users/") || text.hasPrefix("/Volumes/") { return URL(fileURLWithPath: text) }
+
         for scheme in ["http://", "https://", "file://"] where lower.hasPrefix(scheme) {
+            // "http://nu.nl is stuk" is een vraag, geen adres.
+            let host = text.dropFirst(scheme.count).prefix { !"/?#".contains($0) }
+            if host.contains(where: { $0.isWhitespace }) { return engine.url(for: text) }
             return URL(string: text.replacingOccurrences(of: " ", with: "%20")) ?? engine.url(for: text)
         }
         if lower == "about:blank" { return URL(string: text) }
-        if text.contains(where: { $0.isWhitespace }) { return engine.url(for: text) }
-
         let hostAndPort = lower.prefix { !"/?#".contains($0) }
+        if text.contains(where: { $0.isWhitespace }) {
+            // Alleen een spatie achter het vraagteken hoort nog bij een adres: "nu.nl/zoek?q=een twee".
+            guard let mark = text.firstIndex(of: "?"), !text[..<mark].contains(where: { $0.isWhitespace }), text[..<mark].contains("/"), looksLikeHost(String(hostAndPort)) else { return engine.url(for: text) }
+            return resolve(text.replacingOccurrences(of: " ", with: "%20"), engine: engine)
+        }
+        if hostAndPort.hasPrefix("["), let url = URL(string: "http://" + text), url.host?.contains(":") == true { return url }
         let parts = hostAndPort.split(separator: ":", omittingEmptySubsequences: false)
-        let host = String(parts.first ?? "")
+        var host = String(parts.first ?? "")
+        if host.hasSuffix(".") { host.removeLast() }
+        if parts.count == 1, !text.contains("/"), let ending = host.split(separator: ".").last, fileEndings.contains(String(ending)) { return engine.url(for: text) }
         let portOK = parts.count == 1 || (parts.count == 2 && Int(parts[1]) != nil)
 
         if portOK, looksLikeHost(host) {
@@ -58,6 +71,9 @@ enum Address {
         }
         return engine.url(for: text)
     }
+
+    /// Eindigt iets hierop, dan bedoel je bijna altijd een bestand of programma en geen site.
+    private static let fileEndings: Set<String> = ["js", "ts", "jsx", "tsx", "css", "html", "json", "pdf", "docx", "xlsx", "pptx", "csv", "txt", "png", "jpg", "jpeg", "gif", "svg", "php", "yml", "yaml", "xml", "log", "exe", "dmg", "md"]
 
     static func isIPv4(_ host: String) -> Bool {
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
@@ -84,12 +100,20 @@ enum Address {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
+    /// De sitenaam voor in de zoekbalk, met de poort erbij als die afwijkt.
+    static func shown(_ url: String) -> String {
+        guard let parts = URL(string: url), parts.host != nil else { return url }
+        let usual = parts.scheme == "https" ? 443 : 80
+        guard let port = parts.port, port != usual else { return shortHost(url) }
+        return shortHost(url) + ":\(port)"
+    }
+
     /// Vult een half getypt adres aan met een site die je kent, bijvoorbeeld "pom" wordt "pom-amsterdam.nl".
     static func complete(_ typed: String, from pages: [SavedPage]) -> String? {
         let t = typed.lowercased()
         guard t.count >= 2, !t.contains(where: { $0.isWhitespace || $0 == "/" }) else { return nil }
-        for page in pages {
-            let short = shortHost(page.url)
+        for page in pages where !page.url.hasPrefix("file:") {
+            let short = shown(page.url)
             if short.hasPrefix(t), short != t { return short }
             if t.hasPrefix("www"), ("www." + short).hasPrefix(t), "www." + short != t { return "www." + short }
         }
@@ -133,24 +157,23 @@ enum Pages {
     }
 
     /// Reservepagina voor als de Vandaag-app niet antwoordt, en de startpagina van een privévenster.
-    static func start(bookmarks: [SavedPage], recent: [SavedPage], isPrivate: Bool) -> String {
+    enum TodayState { case starting, missing }
+
+    static func start(bookmarks: [SavedPage], recent: [SavedPage], isPrivate: Bool, today: TodayState = .missing) -> String {
         if isPrivate {
             return shell("Privévenster", "<h1>Privévenster</h1><p>Dune bewaart geen geschiedenis en cookies van dit venster. Je provider en de sites zelf kunnen je bezoek nog wel zien.</p>")
         }
-        return shell("Nieuw tabblad", "<h1>Vandaag laadt nog niet</h1><p>Je agenda en taken komen uit de app Vandaag. Open die app en druk daarna op ⌘R.</p>"
+        let heading = today == .starting ? "<h1>Vandaag start op</h1><p>Dit duurt een paar seconden.</p>"
+            : "<h1>Vandaag reageert niet</h1><p>Je agenda en taken komen uit de app Vandaag. Open die app en druk daarna op ⌘R.</p>"
+        return shell("Nieuw tabblad", heading
             + list("Bladwijzers", bookmarks) + list("Laatst bezocht", recent))
     }
 
     /// Tussenpagina die eerst om een keuze vraagt. De knoppen werken alleen op pagina's die Dune zelf toont.
-    static func warning(title: String, text: String, address: String, buttons: [(label: String, action: String)]) -> String {
-        let links = buttons.enumerated().map { "<a class=\"\($0.offset == 0 ? "main" : "")\" href=\"dune://\($0.element.action)\">\(escape($0.element.label))</a>" }
+    static func warning(title: String, text: String, address: String, buttons: [(label: String, action: String)], code: String = "") -> String {
+        let links = buttons.enumerated().map { "<a class=\"\($0.offset == 0 ? "main" : "")\" href=\"dune://\($0.element.action)/\(code)\">\(escape($0.element.label))</a>" }
         let look = "<style>.b{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}.b .main{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}</style>"
         return shell(title, look + "<h1>\(escape(title))</h1><p>\(escape(text))</p><p>\(escape(address))</p><div class=\"b\">\(links.joined())</div>")
-    }
-
-    static func error(address: String, message: String) -> String {
-        shell("Pagina niet geladen",
-              "<h1>Deze pagina laadt niet</h1><p>\(escape(message))</p><p>\(escape(address))</p><p>Druk op ⌘R om het opnieuw te proberen.</p>")
     }
 }
 
