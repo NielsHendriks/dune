@@ -26,4 +26,5 @@ import Foundation
  var f=FilterCompiler(); f.add("||ads.nl^\n##.ad\nnu.nl##.x\nnu.nl#@#.ad\n@@||goed.nl^$document\n/regex/\ngoogle.*##.y\n||a.nl/b$script,domain=x.nl|y.nl")
  let l=f.lists(); ok("lijsten",l.map{$0.name}==["netwerk-0","algemeen-0","per-site-0"] && f.skipped==2 && l[1].json.contains("unless-domain\":[\"*nu.nl\"]"))
  for x in l { ok("json "+x.name,(try? JSONSerialization.jsonObject(with:Data(x.json.utf8))) != nil) }
+ bad += SafetyTest.run()
  print(bad==0 ? "alles goed":"\(bad) fout") } }

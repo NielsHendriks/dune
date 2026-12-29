@@ -21,6 +21,8 @@ final class Store {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         folder = support.appendingPathComponent("Dune", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Alleen jij kunt bij je geschiedenis, tabs en extensies.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         bookmarks = read("bladwijzers.json")
         history = read("geschiedenis.json")
     }
@@ -101,7 +103,7 @@ final class Store {
 final class Downloads: NSObject, WKDownloadDelegate {
     static let shared = Downloads()
     var onStatus: ((String) -> Void)?
-    private var active: [ObjectIdentifier: (download: WKDownload, file: URL)] = [:]
+    private var active: [ObjectIdentifier: (download: WKDownload, file: URL, source: URL?)] = [:]
 
     static var folder: URL {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
@@ -109,7 +111,21 @@ final class Downloads: NSObject, WKDownloadDelegate {
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
-        let clean = suggestedFilename.replacingOccurrences(of: "/", with: "-")
+        let clean = Safety.cleanName(suggestedFilename)
+        let source = response.url
+        if let risk = Safety.downloadRisk(clean) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "\(clean) bewaren?"
+            alert.informativeText = risk + "\n\nVan: \(source?.host ?? "onbekende site")" + (source?.scheme == "http" ? " (niet beveiligd)" : "")
+            // Enter kiest de veilige knop.
+            alert.addButton(withTitle: "Annuleer")
+            alert.addButton(withTitle: "Bewaar")
+            guard alert.runModal() == .alertSecondButtonReturn else {
+                onStatus?("Download geannuleerd")
+                return nil
+            }
+        }
         let name = clean as NSString
         var target = Downloads.folder.appendingPathComponent(clean)
         var number = 2
@@ -118,14 +134,20 @@ final class Downloads: NSObject, WKDownloadDelegate {
             target = Downloads.folder.appendingPathComponent("\(name.deletingPathExtension) \(number)\(ext)")
             number += 1
         }
-        active[ObjectIdentifier(download)] = (download, target)
+        active[ObjectIdentifier(download)] = (download, target, source)
         onStatus?("Downloaden: \(target.lastPathComponent)")
         return target
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        guard let file = active.removeValue(forKey: ObjectIdentifier(download))?.file else { return }
-        onStatus?("Gedownload: \(file.lastPathComponent)")
+        guard let item = active.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        // Zonder dit merkteken controleert macOS een programma niet voordat je het opent.
+        if !Quarantine.mark(item.file, from: item.source), Safety.downloadRisk(item.file.lastPathComponent) != nil {
+            try? FileManager.default.trashItem(at: item.file, resultingItemURL: nil)
+            onStatus?("Naar de prullenmand: kon het bestand niet laten controleren")
+            return
+        }
+        onStatus?("Gedownload: \(item.file.lastPathComponent)")
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {

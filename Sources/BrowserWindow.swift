@@ -109,6 +109,7 @@ final class BrowserWindow: NSWindowController {
         addressField.target = self
         addressField.action = #selector(openAddress(_:))
         addressField.delegate = self
+        addressBox.onClick = { [weak self] in self?.focusAddress() }
         lockIcon.contentTintColor = Look.soft
         lockIcon.symbolConfiguration = .init(pointSize: 11, weight: .medium)
 

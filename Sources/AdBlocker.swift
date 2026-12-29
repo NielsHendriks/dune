@@ -46,6 +46,10 @@ final class AdBlocker {
     /// Laadt de bewaarde regels en haalt daarna op de achtergrond nieuwe op als dat nodig is.
     func start() async {
         await loadCompiled()
+        await refreshIfNeeded()
+    }
+
+    func refreshIfNeeded() async {
         let last = UserDefaults.standard.double(forKey: "adblocker-bijgewerkt")
         if lists.isEmpty || Date().timeIntervalSince1970 - last > Self.refreshAfter { await update() }
     }

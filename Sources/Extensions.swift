@@ -9,6 +9,8 @@ struct InstalledExtension: Codable, Equatable {
     var path: String
     var isEnabled: Bool
     var chromeID: String?
+    /// Een update die je hebt geweigerd omdat hij meer rechten vroeg.
+    var refusedVersion: String?
 }
 
 enum ExtensionError: LocalizedError {
@@ -24,6 +26,7 @@ final class ExtensionManager: NSObject {
     private(set) var installed: [InstalledExtension] = []
     private var contexts: [String: WKWebExtensionContext] = [:]
     private var problems: [String: String] = [:]
+    private var isUpdating = false
     private let folder: URL
     weak var app: AppDelegate?
 
@@ -217,6 +220,75 @@ final class ExtensionManager: NSObject {
         save()
         await load(item)
         if let problem = problems[item.id] { throw ExtensionError.message("\(name) is toegevoegd, maar start niet: \(problem)") }
+    }
+
+    // MARK: Bijwerken
+
+    /// Werkt extensies uit de Chrome Web Store bij, hooguit één keer per dag. Geeft de bijgewerkte namen terug.
+    @discardableResult
+    func updateAll(force: Bool = false) async -> [String] {
+        let last = UserDefaults.standard.double(forKey: "extensies-gecontroleerd")
+        guard !isUpdating, force || Date().timeIntervalSince1970 - last > 20 * 3600 else { return [] }
+        isUpdating = true
+        defer { isUpdating = false }
+        var done: [String] = [], reached = false
+        for item in installed where item.chromeID != nil {
+            do {
+                if try await update(item, force: force) { done.append(item.name) }
+                reached = true
+            } catch {
+                NSLog("Extensie %@ niet bijgewerkt: %@", item.name, error.localizedDescription)
+            }
+        }
+        if reached || installed.allSatisfy({ $0.chromeID == nil }) { UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "extensies-gecontroleerd") }
+        return done
+    }
+
+    private func update(_ item: InstalledExtension, force: Bool) async throws -> Bool {
+        let current = try await read(item.path)
+        guard let id = item.chromeID, let version = current.version, let check = Safety.updateCheckURL(id: id, version: version) else { return false }
+        let (answer, _) = try await URLSession.shared.data(from: check)
+        guard let offered = Safety.offeredVersion(String(decoding: answer, as: UTF8.self)), Safety.isNewer(offered, than: version),
+              force || item.refusedVersion != offered, let url = ExtensionPackage.downloadURL(id: id) else { return false }
+
+        let (data, response) = try await URLSession.shared.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, let zip = ExtensionPackage.zip(from: data) else {
+            throw ExtensionError.message("De Chrome Web Store gaf geen extensie terug.")
+        }
+        let source = try unpack(zip)
+        defer { try? FileManager.default.removeItem(at: source.deletingLastPathComponent()) }
+        let target = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.copyItem(at: source, to: target)
+        var keepsNew = false
+        defer { if !keepsNew { try? FileManager.default.removeItem(at: target) } }
+
+        let fresh = try await read(target.path)
+        guard let freshVersion = fresh.version, Safety.isNewer(freshVersion, than: version) else { return false }
+        let extraRights = Set(fresh.requestedPermissions.map { $0.rawValue }).subtracting(current.requestedPermissions.map { $0.rawValue })
+        let extraSites = Set(fresh.allRequestedMatchPatterns.map { $0.string }).subtracting(current.allRequestedMatchPatterns.map { $0.string })
+        let extra = extraRights.sorted() + extraSites.sorted()
+        if !extra.isEmpty, !ask("\(item.name) vraagt meer rechten", "Voor de nieuwe versie wil de extensie er dit bij: \(extra.prefix(8).joined(separator: ", ")). Weiger je, dan blijft de oude versie staan.") {
+            if let index = installed.firstIndex(where: { $0.id == item.id }) { installed[index].refusedVersion = offered; save() }
+            return false
+        }
+
+        // Tijdens het ophalen kan de extensie zijn uitgezet of verwijderd.
+        guard let index = installed.firstIndex(where: { $0.id == item.id }) else { return false }
+        if let context = contexts.removeValue(forKey: item.id) { try? controller.unload(context) }
+        installed[index].path = target.path
+        if installed[index].isEnabled { await load(installed[index]) }
+        guard let now = installed.firstIndex(where: { $0.id == item.id }) else { return false }
+        if problems[item.id] != nil, installed[now].isEnabled {
+            // De nieuwe versie start niet: terug naar de oude.
+            installed[now].path = item.path
+            await load(installed[now])
+            throw ExtensionError.message("De nieuwe versie start niet.")
+        }
+        installed[now].refusedVersion = nil
+        save()
+        keepsNew = true
+        if item.path.hasPrefix(folder.path + "/") { try? FileManager.default.removeItem(atPath: item.path) }
+        return true
     }
 
     /// Sneltoetsen van extensies.

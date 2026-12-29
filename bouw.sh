@@ -34,7 +34,9 @@ fi
 
 cp Info.plist "$app/Contents/Info.plist"
 cp Dune.icns "$app/Contents/Resources/Dune.icns"
-codesign --force --sign - "$app"
+# De afgeschermde runtime voorkomt dat andere programma's code in Dune laden of meekijken.
+codesign --force --options runtime --entitlements Dune.entitlements --sign - "$app"
+codesign --verify --strict "$app"
 echo "Klaar: $(pwd)/$app"
 
 if [ "${1:-}" != "--alleen-bouwen" ]; then

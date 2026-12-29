@@ -139,6 +139,13 @@ enum Pages {
             + list("Bladwijzers", bookmarks) + list("Laatst bezocht", recent))
     }
 
+    /// Tussenpagina die eerst om een keuze vraagt. De knoppen werken alleen op pagina's die Dune zelf toont.
+    static func warning(title: String, text: String, address: String, buttons: [(label: String, action: String)]) -> String {
+        let links = buttons.enumerated().map { "<a class=\"\($0.offset == 0 ? "main" : "")\" href=\"dune://\($0.element.action)\">\(escape($0.element.label))</a>" }
+        let look = "<style>.b{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}.b .main{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}</style>"
+        return shell(title, look + "<h1>\(escape(title))</h1><p>\(escape(text))</p><p>\(escape(address))</p><div class=\"b\">\(links.joined())</div>")
+    }
+
     static func error(address: String, message: String) -> String {
         shell("Pagina niet geladen",
               "<h1>Deze pagina laadt niet</h1><p>\(escape(message))</p><p>\(escape(address))</p><p>Druk op ⌘R om het opnieuw te proberen.</p>")

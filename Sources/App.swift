@@ -40,7 +40,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if windows.isEmpty { restore() }
         NSApp.activate(ignoringOtherApps: true)
         Task { await AdBlocker.shared.start() }
-        Task { await ExtensionManager.shared.loadAll() }
+        Task {
+            await ExtensionManager.shared.loadAll()
+            await ExtensionManager.shared.updateAll()
+        }
+        // Dune kan dagen openstaan, dus ook tussendoor kijken.
+        Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
+            Task { @MainActor in
+                await ExtensionManager.shared.updateAll()
+                await AdBlocker.shared.refreshIfNeeded()
+            }
+        }
     }
 
     private func restore() {
@@ -166,6 +176,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc func updateExtensions(_ sender: Any?) {
+        currentWindow?.showStatus("Extensies controleren…")
+        Task {
+            let names = await ExtensionManager.shared.updateAll(force: true)
+            currentWindow?.showStatus(names.isEmpty ? "Geen nieuwe versies geplaatst" : "Bijgewerkt: \(names.joined(separator: ", "))")
+        }
+    }
+
     @objc func showDownloads(_ sender: Any?) { NSWorkspace.shared.open(Downloads.folder) }
     @objc func selectTabNumber(_ sender: NSMenuItem) { currentWindow?.selectNumber(sender.tag) }
 
@@ -213,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         submenu(appMenu, engineMenu)
         add(appMenu, "Adblocker", #selector(toggleAdBlocker(_:)), target: self)
         add(appMenu, "Werk adblocker bij", #selector(updateAdBlocker(_:)), target: self)
+        add(appMenu, "Werk extensies bij", #selector(updateExtensions(_:)), target: self)
         add(appMenu, "Wis geschiedenis en sitegegevens…", #selector(clearData(_:)), target: self)
         appMenu.addItem(.separator())
         add(appMenu, "Verberg Dune", #selector(NSApplication.hide(_:)), "h")

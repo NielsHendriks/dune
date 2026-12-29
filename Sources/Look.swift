@@ -55,6 +55,7 @@ enum Look {
 final class ColorView: NSView {
     var color: NSColor { didSet { needsDisplay = true } }
     var radius: CGFloat
+    var onClick: (() -> Void)?
 
     init(_ color: NSColor, radius: CGFloat = 0) {
         self.color = color
@@ -63,6 +64,9 @@ final class ColorView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("Niet in gebruik") }
+
+    override var mouseDownCanMoveWindow: Bool { onClick == nil && super.mouseDownCanMoveWindow }
+    override func mouseDown(with event: NSEvent) { if let onClick { onClick() } else { super.mouseDown(with: event) } }
 
     override func draw(_ dirtyRect: NSRect) {
         color.setFill()
@@ -84,6 +88,8 @@ final class AddressField: NSTextField {
         alignment = .left
         stringValue = fullAddress
         selectText(nil)
+        // Nog een keer zodra de klik is afgehandeld, want die kan de selectie weer opheffen.
+        DispatchQueue.main.async { [weak self] in self?.currentEditor()?.selectAll(nil) }
     }
 
     override func mouseDown(with event: NSEvent) {
