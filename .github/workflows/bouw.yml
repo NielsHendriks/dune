@@ -26,9 +26,11 @@ jobs:
           toets 'keystroke "l" using command down' 1; toets 'keystroke "wiki"' 3; foto zoek
           toets 'key code 125' 1; toets 'key code 36' 5; foto gekozen
           toets 'keystroke "y" using command down' 4; foto geschiedenis; toets 'keystroke "w" using command down'
-          toets 'keystroke "k" using {command down, option down}' 4; foto agenda; toets 'key code 53'
           toets 'keystroke "l" using {command down, option down}' 3; foto downloads; toets 'key code 53'
           toets 'keystroke "n" using {command down, shift down}' 4; foto prive; toets 'keystroke "w" using command down'
+          toets 'keystroke "b" using {command down, option down}' 4; foto bladwijzers; toets 'keystroke "w" using command down'
+          open -a "$PWD/build/Dune.app" https://paypa1.com/ && sleep 5; foto nep
+          toets 'keystroke "k" using {command down, option down}' 4; foto agenda; toets 'key code 53'
           pgrep -x Dune
           pkill -x Dune; sleep 2; ! pgrep -x Dune
           ls ~/Library/Logs/DiagnosticReports | grep -i dune && exit 1 || true

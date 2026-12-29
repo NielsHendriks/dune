@@ -919,6 +919,11 @@ extension BrowserWindow: NSSearchFieldDelegate {
             suggestions.move(selector == #selector(NSResponder.moveDown(_:)) ? 1 : -1)
             return true
         }
+        // Voordat het veld zelf op Enter reageert, want dan is de keuze al weg.
+        if control === addressField, selector == #selector(NSResponder.insertNewline(_:)), let item = suggestions.current {
+            pick(item)
+            return true
+        }
         guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
         if control === findField { hideFind(nil); return true }
         guard control === addressField else { return false }
