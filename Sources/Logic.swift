@@ -104,8 +104,8 @@ enum Pages {
     }
 
     private static let style = """
-    :root{color-scheme:light dark;--bg:#fff;--fg:#1c2a2d;--soft:#5b6b6e;--card:#f4f7f7;--line:#d5dddc;--accent:#16606b}
-    @media(prefers-color-scheme:dark){:root{--bg:#141d1f;--fg:#e6eeed;--soft:#93a4a6;--card:#1d2a2d;--line:#2d3c3f;--accent:#7cc4cc}}
+    :root{color-scheme:light dark;--bg:#faf9f5;--fg:#141413;--soft:#6b6a64;--card:#fff;--line:#dedbd0;--accent:#b5532f}
+    @media(prefers-color-scheme:dark){:root{--bg:#262624;--fg:#faf9f5;--soft:#a6a39a;--card:#30302e;--line:#3d3d3a;--accent:#d97757}}
     *{box-sizing:border-box}body{margin:0;min-height:100vh;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,system-ui,sans-serif}
     main{max-width:720px;margin:0 auto;padding:16vh 24px 48px}
     h1{font-size:30px;font-weight:600;letter-spacing:-.02em;margin:0 0 20px}

@@ -13,18 +13,18 @@ enum Look {
         NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
     }
 
-    static let side = color(0xDBE5E4, 0x1D2A2D)
-    static let page = color(0xFFFFFF, 0x141D1F)
-    static let tile = color(0xEEF3F3, 0x2A383B)
-    static let hover = color(0xE6EEED, 0x243235)
-    static let text = color(0x1C2A2D, 0xE6EEED)
-    static let soft = color(0x5B6B6E, 0x93A4A6)
-    static let line = color(0xC8D3D2, 0x2D3C3F)
-    static let accent = color(0x16606B, 0x7CC4CC)
+    static let side = color(0xF0EEE6, 0x1F1E1D)
+    static let page = color(0xFFFFFF, 0x30302E)
+    static let tile = color(0xFAF9F5, 0x2C2B29)
+    static let hover = color(0xE8E5DA, 0x2A2927)
+    static let text = color(0x141413, 0xFAF9F5)
+    static let soft = color(0x6B6A64, 0xA6A39A)
+    static let line = color(0xDEDBD0, 0x3D3D3A)
+    static let accent = color(0xB5532F, 0xD97757)
 
     /// Vaste kleur per site voor het lettertegeltje, als een site echt geen icoon heeft.
     static func letterColor(_ name: String) -> NSColor {
-        let colors: [UInt32] = [0x16606B, 0xA8730F, 0x2B64B8, 0x3C7A4A, 0xB3324A, 0x8A4FA3, 0xC2502E, 0x4A56B0]
+        let colors: [UInt32] = [0xB5532F, 0x96690F, 0x3D6A9E, 0x55733F, 0xA33D50, 0x7D5A94, 0x6B6A64, 0x3F7672]
         let sum = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
         return rgb(colors[sum % colors.count])
     }
