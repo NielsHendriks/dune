@@ -13,7 +13,7 @@ final class BrowserWindow: NSWindowController {
 
     private static let barHeight: CGFloat = 52
     private let sidebarButton = NSButton(), backButton = NSButton(), forwardButton = NSButton(), reloadButton = NSButton()
-    private let shieldButton = NSButton(), starButton = NSButton(), extensionButton = NSButton(), claudeButton = NSButton()
+    private let shieldButton = NSButton(), starButton = NSButton(), extensionButton = NSButton(), claudeButton = NSButton(), keyButton = NSButton()
     private let lockIcon = NSImageView()
     private let addressBox = ColorView(Look.page, radius: 9)
     private let addressField = AddressField()
@@ -87,6 +87,8 @@ final class BrowserWindow: NSWindowController {
         setUp(extensionButton, "puzzlepiece.extension", "Extensies", #selector(showExtensions(_:)))
         setUp(shieldButton, "shield.lefthalf.filled", "Adblocker", #selector(toggleShield(_:)))
 
+        setUp(keyButton, "key.fill", "Vul in met Wachtwoorden (⌥⌘P)", #selector(fillPassword(_:)))
+        keyButton.isHidden = true
         setUp(claudeButton, "bubble.left.and.bubble.right", "Claude (⌘J)", #selector(toggleClaude(_:)))
 
         addressField.isBordered = false
@@ -116,7 +118,7 @@ final class BrowserWindow: NSWindowController {
         statusLabel.isHidden = true
         statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
 
-        for view in [lockIcon, addressField, shieldButton, progress] as [NSView] {
+        for view in [lockIcon, addressField, keyButton, shieldButton, progress] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addressBox.addSubview(view)
         }
@@ -129,7 +131,9 @@ final class BrowserWindow: NSWindowController {
             lockIcon.centerYAnchor.constraint(equalTo: addressBox.centerYAnchor),
             lockIcon.widthAnchor.constraint(equalToConstant: 16),
             addressField.leadingAnchor.constraint(equalTo: lockIcon.trailingAnchor, constant: 8),
-            addressField.trailingAnchor.constraint(equalTo: shieldButton.leadingAnchor, constant: -4),
+            addressField.trailingAnchor.constraint(equalTo: keyButton.leadingAnchor, constant: -4),
+            keyButton.trailingAnchor.constraint(equalTo: shieldButton.leadingAnchor),
+            keyButton.centerYAnchor.constraint(equalTo: addressBox.centerYAnchor),
             addressField.centerYAnchor.constraint(equalTo: addressBox.centerYAnchor),
             shieldButton.trailingAnchor.constraint(equalTo: addressBox.trailingAnchor, constant: -4),
             shieldButton.centerYAnchor.constraint(equalTo: addressBox.centerYAnchor),
@@ -420,6 +424,8 @@ final class BrowserWindow: NSWindowController {
         shieldButton.contentTintColor = blocks ? Look.accent : Look.soft
         shieldButton.toolTip = blocks ? "Adblocker staat aan. Klik om hem uit te zetten voor deze site." : "Adblocker staat uit voor deze site. Klik om hem aan te zetten."
 
+        keyButton.isHidden = !(active.hasLogin && url != nil)
+
         let marked = Store.shared.isBookmarked(address)
         starButton.isEnabled = url != nil
         starButton.contentTintColor = marked ? Look.accent : Look.soft
@@ -554,6 +560,29 @@ final class BrowserWindow: NSWindowController {
         }
     }
 
+    // MARK: Wachtwoorden
+
+    /// Opent het menu van macOS bij het inlogveld. Daar kies je Vul automatisch in > Wachtwoorden.
+    @objc func fillPassword(_ sender: Any?) {
+        guard let view = active?.webView, let window else { return }
+        Task {
+            let raw = try? await view.callAsyncJavaScript(Passwords.locate, arguments: [:], in: nil, contentWorld: .defaultClient)
+            guard let spot = raw as? [NSNumber], spot.count == 2 else {
+                self.showStatus("Klik eerst in een inlogveld")
+                return
+            }
+            window.makeFirstResponder(view)
+            let scale = view.pageZoom * view.magnification
+            let x = CGFloat(spot[0].doubleValue) * scale, top = CGFloat(spot[1].doubleValue) * scale
+            let point = view.convert(NSPoint(x: x, y: view.isFlipped ? top : view.bounds.height - top), to: nil)
+            for kind in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                if kind == .rightMouseDown { view.rightMouseDown(with: event) } else { view.rightMouseUp(with: event) }
+            }
+        }
+    }
+
     // MARK: Claude
 
     private var showsClaude: Bool { !claudeBox.isHidden }
@@ -678,6 +707,7 @@ extension BrowserWindow: NSMenuItemValidation {
         case #selector(toggleClaude(_:)):
             item.title = showsClaude ? "Verberg Claude" : "Toon Claude"
             return true
+        case #selector(fillPassword(_:)): return active?.hasLogin ?? false
         case #selector(askClaude(_:)): return active?.pageURL != nil
         case #selector(findNext(_:)), #selector(findPrevious(_:)): return !findBar.isHidden
         default: return true

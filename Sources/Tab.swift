@@ -24,6 +24,7 @@ final class Tab: NSObject {
     private var watchers: Set<AnyCancellable> = []
     private var blocksAds: Bool?
     private(set) var isMobile = false
+    private(set) var hasLogin = false
 
     init(window: BrowserWindow, url: URL?, title: String = "", isPanel: Bool = false) {
         self.window = window
@@ -75,6 +76,8 @@ final class Tab: NSObject {
 
     private func makeContentController() -> WKUserContentController {
         let controller = WKUserContentController()
+        controller.addUserScript(WKUserScript(source: Passwords.watch, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+        controller.add(LoginWatcher(tab: self), contentWorld: .defaultClient, name: "duneLogin")
         if !isPrivate {
             controller.addUserScript(Today.script)
             controller.addScriptMessageHandler(Today.shared, contentWorld: .page, name: "dune")
@@ -138,6 +141,11 @@ final class Tab: NSObject {
         blocksAds = nil
         showsOwnPage = false
         failedURL = nil
+    }
+
+    func loginFieldFound(_ found: Bool) {
+        hasLogin = found
+        window.tabChanged(self)
     }
 
     /// Zet de adblocker aan of uit voor de site die gaat laden.
@@ -268,6 +276,7 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        hasLogin = false
         if let url = webView.url, url.scheme != "about" {
             failedURL = nil
             showsOwnPage = false

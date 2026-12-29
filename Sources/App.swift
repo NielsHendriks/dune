@@ -142,6 +142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windows.forEach { $0.tilesChanged() }
     }
 
+    @objc func openPasswords(_ sender: Any?) { Passwords.openApp() }
+
     @objc func toggleControl(_ sender: Any?) {
         if ClaudeControl.shared.isEnabled { ClaudeControl.shared.disable() } else { ClaudeControl.shared.enable() }
     }
@@ -241,6 +243,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(edit, "Plak", #selector(NSText.paste(_:)), "v")
         add(edit, "Plak als platte tekst", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift])
         add(edit, "Selecteer alles", #selector(NSText.selectAll(_:)), "a")
+        edit.addItem(.separator())
+        add(edit, "Vul in met Wachtwoorden…", #selector(BrowserWindow.fillPassword(_:)), "p", [.command, .option])
+        add(edit, "Open de Wachtwoorden-app", #selector(openPasswords(_:)), target: self)
         edit.addItem(.separator())
         add(edit, "Zoek op pagina…", #selector(BrowserWindow.showFind(_:)), "f")
         add(edit, "Zoek volgende", #selector(BrowserWindow.findNext(_:)), "g")
