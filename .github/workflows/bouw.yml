@@ -1,0 +1,21 @@
+name: Bouw
+on: [push, workflow_dispatch]
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          xcrun swiftc -parse-as-library Sources/Logic.swift Sources/FilterList.swift Tests/LogicTest.swift -o /tmp/test
+          /tmp/test | tee /tmp/uitslag && grep -q "alles goed" /tmp/uitslag
+      - run: bash bouw.sh --alleen-bouwen || { cat build/bouwlog.txt; exit 1; }
+      - run: |
+          build/Dune.app/Contents/MacOS/Dune & pid=$!
+          sleep 20
+          kill -0 $pid
+          screencapture -x build/scherm.png || true
+          kill $pid
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: dune, path: build }

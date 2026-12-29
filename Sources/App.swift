@@ -3,7 +3,7 @@ import AppKit
 import WebKit
 
 @main
-enum DuinApp {
+enum DuneApp {
     @MainActor static let delegate = AppDelegate()
 
     @MainActor static func main() {
@@ -16,163 +16,149 @@ enum DuinApp {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var tabs: [BrowserTab] = []
-    private var closedURLs: [URL] = []
-    private var privateStore: WKWebsiteDataStore?
+    private(set) var windows: [BrowserWindow] = []
+    var closedURLs: [URL] = []
+    private var isQuitting = false
     private let bookmarkMenu = NSMenu(title: "Bladwijzers")
     private let historyMenu = NSMenu(title: "Geschiedenis")
     private let engineMenu = NSMenu(title: "Zoekmachine")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenus()
-        Downloads.shared.onStatus = { [weak self] text in
-            guard let self else { return }
-            (self.currentTab ?? self.tabs.last)?.showStatus(text)
+        ExtensionManager.shared.app = self
+        Downloads.shared.onStatus = { [weak self] text in (self?.currentWindow ?? self?.windows.last)?.showStatus(text) }
+        AdBlocker.shared.onChange = { [weak self] in self?.windows.forEach { $0.blockingChanged() } }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let special = !event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+            return special && MainActor.assumeIsolated { ExtensionManager.shared.handle(event) } ? nil : event
         }
-        if tabs.isEmpty {
-            let urls = Store.shared.session.compactMap { URL(string: $0) }
-            if urls.isEmpty {
-                openTab(nil)
-            } else {
-                var previous: BrowserTab?
-                for url in urls { previous = openTab(url, beside: previous) }
-            }
-        }
+        if windows.isEmpty { restore() }
         NSApp.activate(ignoringOtherApps: true)
+        Task { await AdBlocker.shared.start() }
+        Task { await ExtensionManager.shared.loadAll() }
+    }
+
+    private func restore() {
+        let window = openWindow(empty: true)
+        var selected: Tab?
+        for saved in Store.shared.session {
+            guard let url = URL(string: saved.url) else { continue }
+            let tab = window.addTab(url, title: saved.title, pinned: saved.isPinned, select: false)
+            if saved.isActive { selected = tab }
+        }
+        if let selected { window.select(selected) } else { window.newTab() }
+    }
+
+    private func saveSession(_ window: BrowserWindow?) {
+        guard let window else { return }
+        Store.shared.session = window.tabs.compactMap { tab in
+            guard let url = tab.pageURL?.absoluteString else { return nil }
+            return SavedTab(url: url, title: tab.title, isPinned: tab.isPinned, isActive: window.active === tab)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        Store.shared.session = tabs.filter { !$0.isPrivate }.compactMap { $0.pageURL?.absoluteString }
+        isQuitting = true
+        saveSession(normalWindow)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if tabs.isEmpty { openTab(nil) }
+        if windows.isEmpty { restore() }
         return true
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls { openTab(url, beside: normalTab) }
-    }
-
-    // MARK: Tabbladen
-
-    private var currentTab: BrowserTab? {
-        (NSApp.keyWindow?.windowController as? BrowserTab) ?? (NSApp.mainWindow?.windowController as? BrowserTab)
-    }
-
-    private var normalTab: BrowserTab? {
-        if let current = currentTab, !current.isPrivate { return current }
-        return tabs.last { !$0.isPrivate }
-    }
-
-    private func makeConfiguration(isPrivate: Bool) -> WKWebViewConfiguration {
-        let configuration = WKWebViewConfiguration()
-        if isPrivate {
-            // Privétabbladen delen cookies met elkaar, tot het laatste dichtgaat.
-            let store = privateStore ?? WKWebsiteDataStore.nonPersistent()
-            privateStore = store
-            configuration.websiteDataStore = store
+        for url in urls {
+            if let window = normalWindow { window.addTab(url, select: true); window.window?.makeKeyAndOrderFront(nil) }
+            else { openWindow(empty: true).addTab(url, select: true) }
         }
-        configuration.applicationNameForUserAgent = "Version/18.6 Safari/605.1.15"
-        configuration.preferences.isElementFullscreenEnabled = true
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.preferences.isFraudulentWebsiteWarningEnabled = true
-        return configuration
+    }
+
+    // MARK: Vensters
+
+    var normalWindows: [BrowserWindow] { windows.filter { !$0.isPrivate } }
+
+    private var currentWindow: BrowserWindow? {
+        (NSApp.keyWindow?.windowController as? BrowserWindow) ?? (NSApp.mainWindow?.windowController as? BrowserWindow)
+    }
+
+    var normalWindow: BrowserWindow? {
+        if let current = currentWindow, !current.isPrivate { return current }
+        return normalWindows.last
     }
 
     @discardableResult
-    func openTab(_ url: URL?, isPrivate: Bool = false, beside other: BrowserTab? = nil,
-                 inBackground: Bool = false) -> BrowserTab {
-        let tab = addTab(configuration: makeConfiguration(isPrivate: isPrivate), isPrivate: isPrivate,
-                         beside: other, inBackground: inBackground)
-        if let url {
-            tab.load(url)
-        } else {
-            tab.showStartPage()
-            tab.focusAddress()
-        }
-        return tab
+    func openWindow(isPrivate: Bool = false, empty: Bool = false) -> BrowserWindow {
+        let window = BrowserWindow(app: self, isPrivate: isPrivate)
+        windows.append(window)
+        if !isPrivate { ExtensionManager.shared.controller.didOpenWindow(window) }
+        window.showWindow(nil)
+        if !empty { window.newTab() }
+        return window
     }
 
-    @discardableResult
-    func addTab(configuration: WKWebViewConfiguration, isPrivate: Bool, beside other: BrowserTab?,
-                inBackground: Bool) -> BrowserTab {
-        let tab = BrowserTab(app: self, configuration: configuration, isPrivate: isPrivate)
-        tabs.append(tab)
-        guard let window = tab.window else { return tab }
-        if let otherWindow = other?.window {
-            window.setFrame(otherWindow.frame, display: false)
-            otherWindow.addTabbedWindow(window, ordered: .above)
-            if !inBackground { window.makeKeyAndOrderFront(nil) }
-        } else {
-            // Een nieuw los venster mag niet vanzelf aan een bestaand venster plakken.
-            window.tabbingMode = .disallowed
-            window.center()
-            window.makeKeyAndOrderFront(nil)
-            window.tabbingMode = .preferred
-        }
-        return tab
+    func windowWillClose(_ window: BrowserWindow) {
+        // Het laatste venster bepaalt welke tabs de volgende keer terugkomen.
+        if !isQuitting, !window.isPrivate, normalWindows.count == 1 { saveSession(window) }
     }
 
-    func tabClosed(_ tab: BrowserTab) {
-        if !tab.isPrivate, let url = tab.pageURL { closedURLs.append(url) }
-        // Pas loslaten nadat macOS klaar is met het sluiten van het venster.
-        DispatchQueue.main.async {
-            self.tabs.removeAll { $0 === tab }
-            if !self.tabs.contains(where: { $0.isPrivate }) { self.privateStore = nil }
-        }
-    }
-
-    func refreshAll() { tabs.forEach { $0.refresh() } }
+    func windowClosed(_ window: BrowserWindow) { windows.removeAll { $0 === window } }
 
     // MARK: Menuopdrachten
 
-    @objc func newTab(_ sender: Any?) {
-        openTab(nil, isPrivate: currentTab?.isPrivate ?? false, beside: currentTab)
-    }
-
-    @objc func newBrowserWindow(_ sender: Any?) { openTab(nil) }
-    @objc func newPrivateWindow(_ sender: Any?) { openTab(nil, isPrivate: true) }
+    @objc func newTab(_ sender: Any?) { if let window = currentWindow { window.newTab() } else { openWindow() } }
+    @objc func newBrowserWindow(_ sender: Any?) { openWindow() }
+    @objc func newPrivateWindow(_ sender: Any?) { openWindow(isPrivate: true) }
 
     @objc func reopenTab(_ sender: Any?) {
-        if let url = closedURLs.popLast() { openTab(url, beside: normalTab) }
+        guard let url = closedURLs.popLast() else { return }
+        (normalWindow ?? openWindow(empty: true)).addTab(url, select: true)
     }
 
     @objc func openFile(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
-        if panel.runModal() == .OK, let url = panel.url { openTab(url, beside: normalTab) }
+        if panel.runModal() == .OK, let url = panel.url { (normalWindow ?? openWindow(empty: true)).addTab(url, select: true) }
     }
 
     @objc func openSavedPage(_ sender: NSMenuItem) {
         guard let text = sender.representedObject as? String, let url = URL(string: text) else { return }
-        if let tab = currentTab { tab.load(url) } else { openTab(url) }
+        if let tab = currentWindow?.active { tab.load(url) } else { openWindow(empty: true).addTab(url, select: true) }
     }
 
     @objc func chooseEngine(_ sender: NSMenuItem) {
         if let engine = SearchEngine(rawValue: sender.title) { Store.shared.engine = engine }
     }
 
-    @objc func showDownloads(_ sender: Any?) { NSWorkspace.shared.open(Downloads.folder) }
-
-    @objc func selectTabNumber(_ sender: NSMenuItem) {
-        guard let window = NSApp.keyWindow else { return }
-        let all = window.tabGroup?.windows ?? [window]
-        let index = sender.tag == 9 ? all.count - 1 : sender.tag - 1
-        if all.indices.contains(index) { all[index].makeKeyAndOrderFront(nil) }
+    @objc func toggleTiles(_ sender: Any?) {
+        Store.shared.pinsAsTiles.toggle()
+        windows.forEach { $0.tilesChanged() }
     }
+
+    @objc func toggleAdBlocker(_ sender: Any?) { AdBlocker.shared.isEnabled.toggle() }
+
+    @objc func updateAdBlocker(_ sender: Any?) {
+        currentWindow?.showStatus("Adblocker bijwerken…")
+        Task {
+            let ok = await AdBlocker.shared.update()
+            currentWindow?.showStatus(ok ? "Adblocker is bijgewerkt" : "Bijwerken is niet gelukt")
+        }
+    }
+
+    @objc func showDownloads(_ sender: Any?) { NSWorkspace.shared.open(Downloads.folder) }
+    @objc func selectTabNumber(_ sender: NSMenuItem) { currentWindow?.selectNumber(sender.tag) }
 
     @objc func clearData(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "Geschiedenis en sitegegevens wissen?"
-        alert.informativeText = "Je geschiedenis, cookies en cache in Duin verdwijnen. Je wordt op sites uitgelogd. Bladwijzers blijven staan. Dit kun je niet ongedaan maken."
+        alert.informativeText = "Je geschiedenis, cookies, cache en bewaarde favicons in Dune verdwijnen. Je wordt op sites uitgelogd. Bladwijzers, tabs en extensies blijven staan. Dit kun je niet ongedaan maken."
         alert.addButton(withTitle: "Annuleer")
         alert.addButton(withTitle: "Wis gegevens")
         guard alert.runModal() == .alertSecondButtonReturn else { return }
         Store.shared.clearHistory()
+        IconStore.shared.clear()
         closedURLs = []
-        WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
-                                                modifiedSince: .distantPast) {}
+        WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
     }
 
     // MARK: Menu's
@@ -196,16 +182,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func buildMenus() {
         let main = NSMenu()
 
-        let appMenu = NSMenu(title: "Duin")
-        add(appMenu, "Over Duin", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        let appMenu = NSMenu(title: "Dune")
+        add(appMenu, "Over Dune", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         appMenu.addItem(.separator())
         submenu(appMenu, engineMenu)
+        add(appMenu, "Adblocker", #selector(toggleAdBlocker(_:)), target: self)
+        add(appMenu, "Werk adblocker bij", #selector(updateAdBlocker(_:)), target: self)
         add(appMenu, "Wis geschiedenis en sitegegevens…", #selector(clearData(_:)), target: self)
         appMenu.addItem(.separator())
-        add(appMenu, "Verberg Duin", #selector(NSApplication.hide(_:)), "h")
+        add(appMenu, "Verberg Dune", #selector(NSApplication.hide(_:)), "h")
         add(appMenu, "Verberg andere", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
         appMenu.addItem(.separator())
-        add(appMenu, "Stop Duin", #selector(NSApplication.terminate(_:)), "q")
+        add(appMenu, "Stop Dune", #selector(NSApplication.terminate(_:)), "q")
         submenu(main, appMenu)
 
         let file = NSMenu(title: "Archief")
@@ -215,10 +203,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(file, "Heropen gesloten tabblad", #selector(reopenTab(_:)), "t", [.command, .shift], target: self)
         file.addItem(.separator())
         add(file, "Open bestand…", #selector(openFile(_:)), "o", target: self)
-        add(file, "Ga naar adres", #selector(BrowserTab.editAddress(_:)), "l")
+        add(file, "Ga naar adres", #selector(BrowserWindow.editAddress(_:)), "l")
         file.addItem(.separator())
-        add(file, "Sluit tabblad", #selector(NSWindow.performClose(_:)), "w")
-        add(file, "Druk af…", #selector(BrowserTab.printPageNow(_:)), "p")
+        add(file, "Sluit tabblad", #selector(BrowserWindow.closeActiveTab(_:)), "w")
+        add(file, "Sluit venster", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
+        add(file, "Druk af…", #selector(BrowserWindow.printPageNow(_:)), "p")
         submenu(main, file)
 
         let edit = NSMenu(title: "Wijzig")
@@ -231,20 +220,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(edit, "Plak als platte tekst", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift])
         add(edit, "Selecteer alles", #selector(NSText.selectAll(_:)), "a")
         edit.addItem(.separator())
-        add(edit, "Zoek op pagina…", #selector(BrowserTab.showFind(_:)), "f")
-        add(edit, "Zoek volgende", #selector(BrowserTab.findNext(_:)), "g")
-        add(edit, "Zoek vorige", #selector(BrowserTab.findPrevious(_:)), "g", [.command, .shift])
+        add(edit, "Zoek op pagina…", #selector(BrowserWindow.showFind(_:)), "f")
+        add(edit, "Zoek volgende", #selector(BrowserWindow.findNext(_:)), "g")
+        add(edit, "Zoek vorige", #selector(BrowserWindow.findPrevious(_:)), "g", [.command, .shift])
         submenu(main, edit)
 
         let view = NSMenu(title: "Weergave")
-        add(view, "Laad opnieuw", #selector(BrowserTab.reloadPage(_:)), "r")
-        add(view, "Laad opnieuw zonder cache", #selector(BrowserTab.reloadWithoutCache(_:)), "r", [.command, .shift])
+        add(view, "Laad opnieuw", #selector(BrowserWindow.reloadPage(_:)), "r")
+        add(view, "Laad opnieuw zonder cache", #selector(BrowserWindow.reloadWithoutCache(_:)), "r", [.command, .shift])
         view.addItem(.separator())
-        add(view, "Zoom in", #selector(BrowserTab.zoomInPage(_:)), "+")
-        add(view, "Zoom uit", #selector(BrowserTab.zoomOutPage(_:)), "-")
-        add(view, "Ware grootte", #selector(BrowserTab.zoomResetPage(_:)), "0")
+        add(view, "Verberg tabs", #selector(BrowserWindow.toggleSidebar(_:)), "s", [.command, .control])
+        add(view, "Vastgezette tabs als tegels", #selector(toggleTiles(_:)), target: self)
         view.addItem(.separator())
-        add(view, "Mobiele weergave", #selector(BrowserTab.toggleMobile(_:)), "m", [.command, .shift])
+        add(view, "Zoom in", #selector(BrowserWindow.zoomInPage(_:)), "+")
+        add(view, "Zoom uit", #selector(BrowserWindow.zoomOutPage(_:)), "-")
+        add(view, "Ware grootte", #selector(BrowserWindow.zoomResetPage(_:)), "0")
+        view.addItem(.separator())
+        add(view, "Mobiele weergave", #selector(BrowserWindow.toggleMobile(_:)), "m", [.command, .shift])
         add(view, "Volledig scherm", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
         submenu(main, view)
 
@@ -256,18 +248,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Vooraf vullen, zodat de sneltoetsen meteen werken.
         [historyMenu, bookmarkMenu, engineMenu].forEach { menuNeedsUpdate($0) }
 
-        let windows = NSMenu(title: "Venster")
-        add(windows, "Minimaliseer", #selector(NSWindow.performMiniaturize(_:)), "m")
-        add(windows, "Downloads", #selector(showDownloads(_:)), "l", [.command, .option], target: self)
-        windows.addItem(.separator())
+        let tabMenu = NSMenu(title: "Tabblad")
+        add(tabMenu, "Zet tabblad vast", #selector(BrowserWindow.togglePin(_:)), "d", [.command, .shift])
+        add(tabMenu, "Volgend tabblad", #selector(BrowserWindow.nextTab(_:)), "\t", .control)
+        add(tabMenu, "Vorig tabblad", #selector(BrowserWindow.previousTab(_:)), "\u{19}", [.control, .shift])
+        tabMenu.addItem(.separator())
         for number in 1...9 {
             let title = number == 9 ? "Laatste tabblad" : "Tabblad \(number)"
-            add(windows, title, #selector(selectTabNumber(_:)), String(number), target: self).tag = number
+            add(tabMenu, title, #selector(selectTabNumber(_:)), String(number), target: self).tag = number
         }
-        submenu(main, windows)
+        submenu(main, tabMenu)
+
+        let windowMenu = NSMenu(title: "Venster")
+        add(windowMenu, "Minimaliseer", #selector(NSWindow.performMiniaturize(_:)), "m")
+        add(windowMenu, "Extensies", #selector(BrowserWindow.showExtensions(_:)), "e", [.command, .shift])
+        add(windowMenu, "Downloads", #selector(showDownloads(_:)), "l", [.command, .option], target: self)
+        submenu(main, windowMenu)
 
         NSApp.mainMenu = main
-        NSApp.windowsMenu = windows
+        NSApp.windowsMenu = windowMenu
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(toggleTiles(_:)): item.state = Store.shared.pinsAsTiles ? .on : .off
+        case #selector(toggleAdBlocker(_:)): item.state = AdBlocker.shared.isEnabled ? .on : .off
+        case #selector(reopenTab(_:)): return !closedURLs.isEmpty
+        default: break
+        }
+        return true
     }
 }
 
@@ -278,6 +289,10 @@ extension AppDelegate: NSMenuDelegate {
             let item = add(menu, name.count > 60 ? String(name.prefix(59)) + "…" : name, #selector(openSavedPage(_:)), target: self)
             item.representedObject = page.url
             item.toolTip = page.url
+            if let icon = IconStore.shared.cached(for: URL(string: page.url))?.copy() as? NSImage {
+                icon.size = NSSize(width: 16, height: 16)
+                item.image = icon
+            }
         }
     }
 
@@ -285,16 +300,15 @@ extension AppDelegate: NSMenuDelegate {
         menu.removeAllItems()
         if menu === engineMenu {
             for engine in SearchEngine.allCases {
-                add(menu, engine.rawValue, #selector(chooseEngine(_:)), target: self).state =
-                    engine == Store.shared.engine ? .on : .off
+                add(menu, engine.rawValue, #selector(chooseEngine(_:)), target: self).state = engine == Store.shared.engine ? .on : .off
             }
         } else if menu === bookmarkMenu {
-            add(menu, "Voeg bladwijzer toe", #selector(BrowserTab.toggleBookmark(_:)), "d")
+            add(menu, "Voeg bladwijzer toe", #selector(BrowserWindow.toggleBookmark(_:)), "d")
             menu.addItem(.separator())
             addPages(Store.shared.bookmarks, to: menu)
         } else if menu === historyMenu {
-            add(menu, "Vorige pagina", #selector(BrowserTab.goBackPage(_:)), "[")
-            add(menu, "Volgende pagina", #selector(BrowserTab.goForwardPage(_:)), "]")
+            add(menu, "Vorige pagina", #selector(BrowserWindow.goBackPage(_:)), "[")
+            add(menu, "Volgende pagina", #selector(BrowserWindow.goForwardPage(_:)), "]")
             menu.addItem(.separator())
             addPages(Array(Store.shared.history.prefix(30)), to: menu)
         }

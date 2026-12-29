@@ -2,17 +2,24 @@
 import AppKit
 import WebKit
 
+struct SavedTab: Codable {
+    var url: String
+    var title: String
+    var isPinned: Bool
+    var isActive: Bool
+}
+
 @MainActor
 final class Store {
     static let shared = Store()
 
     private(set) var bookmarks: [SavedPage] = []
     private(set) var history: [SavedPage] = []
-    private let folder: URL
+    let folder: URL
 
     private init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        folder = support.appendingPathComponent("Duin", isDirectory: true)
+        folder = support.appendingPathComponent("Dune", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         bookmarks = read("bladwijzers.json")
         history = read("geschiedenis.json")
@@ -33,9 +40,26 @@ final class Store {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "zoekmachine") }
     }
 
-    var session: [String] {
-        get { UserDefaults.standard.stringArray(forKey: "sessie") ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: "sessie") }
+    /// Tabs van de vorige keer. Ze laden pas als je ze aanklikt, zodat de browser snel start.
+    var session: [SavedTab] {
+        get {
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent("sessie.json")) else { return [] }
+            return (try? JSONDecoder().decode([SavedTab].self, from: data)) ?? []
+        }
+        set {
+            guard let data = try? JSONEncoder().encode(newValue) else { return }
+            try? data.write(to: folder.appendingPathComponent("sessie.json"), options: .atomic)
+        }
+    }
+
+    var pinsAsTiles: Bool {
+        get { UserDefaults.standard.object(forKey: "tegels") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "tegels") }
+    }
+
+    var showsSidebar: Bool {
+        get { UserDefaults.standard.object(forKey: "zijbalk") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "zijbalk") }
     }
 
     func isBookmarked(_ url: String) -> Bool { bookmarks.contains { $0.url == url } }

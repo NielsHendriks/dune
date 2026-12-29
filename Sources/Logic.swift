@@ -104,14 +104,12 @@ enum Pages {
     }
 
     private static let style = """
-    :root{color-scheme:light dark;--bg:#f6f4ef;--fg:#26302f;--soft:#66706c;--card:#fffdf8;--line:#ddd8cc;--accent:#2f6f73}
-    @media(prefers-color-scheme:dark){:root{--bg:#1b2121;--fg:#ece8dd;--soft:#a0aaa5;--card:#252c2c;--line:#384140;--accent:#83c0c0}}
+    :root{color-scheme:light dark;--bg:#fff;--fg:#1c2a2d;--soft:#5b6b6e;--card:#f4f7f7;--line:#d5dddc;--accent:#16606b}
+    @media(prefers-color-scheme:dark){:root{--bg:#141d1f;--fg:#e6eeed;--soft:#93a4a6;--card:#1d2a2d;--line:#2d3c3f;--accent:#7cc4cc}}
     *{box-sizing:border-box}body{margin:0;min-height:100vh;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,system-ui,sans-serif}
     main{max-width:720px;margin:0 auto;padding:16vh 24px 48px}
     h1{font-size:30px;font-weight:600;letter-spacing:-.02em;margin:0 0 20px}
     h2{font-size:14px;font-weight:600;color:var(--soft);margin:40px 0 10px}
-    input{width:100%;padding:14px 16px;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px}
-    input:focus{outline:2px solid var(--accent);outline-offset:1px}
     ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
     a{display:block;padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:10px;color:inherit;text-decoration:none}
     a:hover,a:focus-visible{border-color:var(--accent);outline:none}
@@ -132,21 +130,95 @@ enum Pages {
         return "<h2>\(heading)</h2><ul>\(items.joined())</ul>"
     }
 
-    static func start(bookmarks: [SavedPage], recent: [SavedPage], engine: SearchEngine, isPrivate: Bool) -> String {
-        let field = engine == .startpage ? "query" : "q"
-        let heading = isPrivate ? "Privévenster" : "Waar wil je heen?"
-        var body = "<h1>\(heading)</h1>"
+    /// Reservepagina voor als de Vandaag-app niet antwoordt, en de startpagina van een privévenster.
+    static func start(bookmarks: [SavedPage], recent: [SavedPage], isPrivate: Bool) -> String {
         if isPrivate {
-            body += "<p>Duin bewaart geen geschiedenis en cookies van dit venster. Je provider en de sites zelf kunnen je bezoek nog wel zien.</p>"
+            return shell("Privévenster", "<h1>Privévenster</h1><p>Dune bewaart geen geschiedenis en cookies van dit venster. Je provider en de sites zelf kunnen je bezoek nog wel zien.</p>")
         }
-        body += "<form action=\"\(engine.base)\" method=\"get\"><input name=\"\(field)\" aria-label=\"Zoeken\" placeholder=\"Zoeken met \(engine.rawValue)\" autocomplete=\"off\"></form>"
-        body += list("Bladwijzers", bookmarks)
-        if !isPrivate { body += list("Laatst bezocht", recent) }
-        return shell("Nieuw tabblad", body)
+        return shell("Nieuw tabblad", "<h1>Vandaag laadt nog niet</h1><p>Je agenda en taken komen uit de app Vandaag. Open die app en druk daarna op ⌘R.</p>"
+            + list("Bladwijzers", bookmarks) + list("Laatst bezocht", recent))
     }
 
     static func error(address: String, message: String) -> String {
         shell("Pagina niet geladen",
               "<h1>Deze pagina laadt niet</h1><p>\(escape(message))</p><p>\(escape(address))</p><p>Druk op ⌘R om het opnieuw te proberen.</p>")
+    }
+}
+
+// MARK: Favicons
+
+/// Een icoon zoals een pagina het in zijn <link>-regels noemt.
+struct IconLink: Equatable {
+    var href: String
+    var rel: String
+    var sizes: String
+    var type: String
+}
+
+enum Favicon {
+    /// Zet de adressen waar een icoon kan staan in volgorde van beste naar minste.
+    static func candidates(links: [IconLink], page: URL) -> [URL] {
+        func score(_ link: IconLink) -> Int {
+            let rel = link.rel.lowercased(), href = link.href.lowercased()
+            if rel.contains("mask-icon") { return -1 } // Eénkleurig silhouet, geen echt icoon.
+            guard rel.contains("icon") else { return -1 }
+            if link.type.contains("svg") || href.hasSuffix(".svg") || href.hasPrefix("data:image/svg") { return 900 }
+            let size = link.sizes.lowercased().split(separator: " ")
+                .compactMap { Int($0.split(separator: "x").first ?? "") }.max() ?? 0
+            if size >= 32 { return 800 - min(abs(size - 64), 400) } // Rond de 64 pixels is het scherpst.
+            if rel.contains("apple-touch-icon") { return 500 }
+            return size == 0 ? 300 : 100 + size
+        }
+        var urls: [URL] = []
+        let ranked = links.enumerated().map { (index: $0.offset, score: score($0.element), href: $0.element.href) }
+            .filter { $0.score >= 0 }
+            .sorted { $0.score != $1.score ? $0.score > $1.score : $0.index < $1.index }
+        for item in ranked {
+            if let url = URL(string: item.href, relativeTo: page)?.absoluteURL, !urls.contains(url) { urls.append(url) }
+        }
+        for path in ["/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/favicon.svg", "/favicon.png"] {
+            if let url = URL(string: path, relativeTo: page)?.absoluteURL, !urls.contains(url) { urls.append(url) }
+        }
+        return urls
+    }
+
+    /// Veel sites geven een gewone foutpagina terug op /favicon.ico; die is geen plaatje.
+    static func looksLikeImage(_ data: Data) -> Bool {
+        let b = [UInt8](data.prefix(512))
+        guard b.count >= 8 else { return false }
+        if b.starts(with: [0x89, 0x50, 0x4E, 0x47]) || b.starts(with: [0xFF, 0xD8, 0xFF]) || b.starts(with: [0x47, 0x49, 0x46, 0x38])
+            || b.starts(with: [0, 0, 1, 0]) || b.starts(with: [0x42, 0x4D]) { return true }
+        if b.count >= 12, b.starts(with: [0x52, 0x49, 0x46, 0x46]), Array(b[8..<12]) == [0x57, 0x45, 0x42, 0x50] { return true }
+        if b.count >= 12, Array(b[4..<12]) == Array("ftypavif".utf8) { return true }
+        let text = String(decoding: b, as: UTF8.self).lowercased()
+        return text.contains("<svg") && !text.contains("<html")
+    }
+}
+
+// MARK: Extensies
+
+enum ExtensionPackage {
+    /// Haalt de 32 letters (a t/m p) uit een Chrome Web Store-link of los ID.
+    static func chromeID(_ text: String) -> String? {
+        for part in text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) where part.count == 32 {
+            if part.utf8.allSatisfy({ $0 >= 97 && $0 <= 112 }) { return String(part) }
+        }
+        return nil
+    }
+
+    static func downloadURL(id: String) -> URL? {
+        URL(string: "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=140.0.0.0"
+            + "&acceptformat=crx2,crx3&x=id%3D\(id)%26installsource%3Dondemand%26uc")
+    }
+
+    /// Een .crx is een zip met een handtekening ervoor. Geeft alleen het zipgedeelte, of nil als het geen zip is.
+    static func zip(from data: Data) -> Data? {
+        let b = [UInt8](data)
+        func number(_ i: Int) -> Int { Int(b[i]) | Int(b[i + 1]) << 8 | Int(b[i + 2]) << 16 | Int(b[i + 3]) << 24 }
+        func isZip(_ i: Int) -> Bool { b.count > i + 4 && b[i] == 0x50 && b[i + 1] == 0x4B && b[i + 2] == 3 && b[i + 3] == 4 }
+        if isZip(0) { return data }
+        guard b.count > 16, Array(b[0..<4]) == Array("Cr24".utf8) else { return nil }
+        let start = number(4) == 2 ? 16 + number(8) + number(12) : 12 + number(8)
+        return isZip(start) ? Data(b[start...]) : nil
     }
 }
