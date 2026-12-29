@@ -102,6 +102,45 @@ enum Passwords {
         return NSApp.sendAction(command, to: nil, from: nil)
     }
 
+    // MARK: Sitenaam klaarzetten
+
+    private struct Borrowed {
+        var items: [NSPasteboardItem]
+        var count: Int
+    }
+    @MainActor private static var borrowed: Borrowed?
+
+    /// Het venster van Apple toont altijd alle logins, want alleen door Apple goedgekeurde browsers mogen filteren.
+    /// Daarom staat de sitenaam even op het klembord: plakken in het zoekveld toont meteen de juiste.
+    @MainActor static func lendSiteName(_ name: String) {
+        giveBack()
+        let board = NSPasteboard.general
+        let old: [NSPasteboardItem] = (board.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+            return copy
+        }
+        board.clearContents()
+        let item = NSPasteboardItem()
+        item.setString(name, forType: .string)
+        // Afgesproken merkteken: klembordprogramma's slaan dit over.
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        board.writeObjects([item])
+        let count = board.changeCount
+        borrowed = Borrowed(items: old, count: count)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { if borrowed?.count == count { giveBack() } }
+    }
+
+    /// Zet terug wat je zelf had gekopieerd, behalve als er intussen iets nieuws op het klembord staat.
+    @MainActor static func giveBack() {
+        guard let old = borrowed else { return }
+        borrowed = nil
+        let board = NSPasteboard.general
+        guard board.changeCount == old.count else { return }
+        board.clearContents()
+        if !old.items.isEmpty { board.writeObjects(old.items) }
+    }
+
     @MainActor static func openApp() {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appID) else { return }
         NSWorkspace.shared.open(url)

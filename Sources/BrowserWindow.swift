@@ -667,8 +667,15 @@ final class BrowserWindow: NSWindowController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let self, self.active === tab, window.isKeyWindow else { return }
             window.makeFirstResponder(view)
-            _ = Passwords.openPanel()
+            if Passwords.openPanel() { self.lendSiteName() }
         }
+    }
+
+    private func lendSiteName() {
+        guard let host = active?.pageURL?.host, !Address.isIPv4(host) else { return }
+        let name = Safety.domain(host)
+        Passwords.lendSiteName(name)
+        showStatus("⌘V zoekt op \(name)")
     }
 
     /// De sleutelknop. Kent deze macOS de opdracht niet, dan opent het rechtsklikmenu bij het veld.
@@ -682,7 +689,7 @@ final class BrowserWindow: NSWindowController {
             }
             window.makeFirstResponder(view)
             try? await Task.sleep(nanoseconds: 200_000_000)
-            if Passwords.openPanel() { return }
+            if Passwords.openPanel() { self.lendSiteName(); return }
             let scale = view.pageZoom * view.magnification
             let x = CGFloat(spot[0].doubleValue) * scale, top = CGFloat(spot[1].doubleValue) * scale
             let point = view.convert(NSPoint(x: x, y: view.isFlipped ? top : view.bounds.height - top), to: nil)
@@ -863,6 +870,8 @@ extension BrowserWindow: NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         becameKeyAt = Date()
+        // Het Wachtwoorden-venster is dicht: je eigen klembord komt terug.
+        Passwords.giveBack()
         placeWindowButtons()
         extensions?.didFocusWindow(self)
     }
