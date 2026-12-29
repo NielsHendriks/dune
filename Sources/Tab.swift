@@ -158,6 +158,10 @@ final class Tab: NSObject {
         failedURL = nil
     }
 
+    func loginFieldClicked() {
+        if Passwords.opensOnClick { window.openPasswords(for: self) }
+    }
+
     func loginFieldFound(_ found: Bool) {
         hasLogin = found
         window.tabChanged(self)

@@ -142,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windows.forEach { $0.tilesChanged() }
     }
 
+    @objc func togglePasswordClick(_ sender: Any?) { Passwords.opensOnClick.toggle() }
     @objc func openPasswords(_ sender: Any?) { Passwords.openApp() }
 
     @objc func toggleControl(_ sender: Any?) {
@@ -245,6 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(edit, "Selecteer alles", #selector(NSText.selectAll(_:)), "a")
         edit.addItem(.separator())
         add(edit, "Vul in met Wachtwoorden…", #selector(BrowserWindow.fillPassword(_:)), "p", [.command, .option])
+        add(edit, "Open Wachtwoorden bij klik in inlogveld", #selector(togglePasswordClick(_:)), target: self)
         add(edit, "Open de Wachtwoorden-app", #selector(openPasswords(_:)), target: self)
         edit.addItem(.separator())
         add(edit, "Zoek op pagina…", #selector(BrowserWindow.showFind(_:)), "f")
@@ -309,6 +311,7 @@ extension AppDelegate: NSMenuItemValidation {
         switch item.action {
         case #selector(toggleTiles(_:)): item.state = Store.shared.pinsAsTiles ? .on : .off
         case #selector(toggleAdBlocker(_:)): item.state = AdBlocker.shared.isEnabled ? .on : .off
+        case #selector(togglePasswordClick(_:)): item.state = Passwords.opensOnClick ? .on : .off
         case #selector(toggleControl(_:)): item.state = ClaudeControl.shared.isEnabled ? .on : .off
         case #selector(forgetClaudeSites(_:)): return ClaudeControl.shared.hasSites
         case #selector(reopenTab(_:)): return !closedURLs.isEmpty

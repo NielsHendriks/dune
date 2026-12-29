@@ -564,7 +564,18 @@ final class BrowserWindow: NSWindowController {
 
     // MARK: Wachtwoorden
 
-    /// Opent het menu van macOS bij het inlogveld. Daar kies je Vul automatisch in > Wachtwoorden.
+    /// Na een klik in een inlogveld: het Wachtwoorden-venster van macOS openen, met je logins en Touch ID.
+    func openPasswords(for tab: Tab) {
+        guard tab === active, let view = tab.webView, let window, window.isKeyWindow else { return }
+        // macOS moet eerst weten dat de cursor in het veld staat.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, self.active === tab, window.isKeyWindow else { return }
+            window.makeFirstResponder(view)
+            _ = Passwords.openPanel()
+        }
+    }
+
+    /// De sleutelknop. Kent deze macOS de opdracht niet, dan opent het rechtsklikmenu bij het veld.
     @objc func fillPassword(_ sender: Any?) {
         guard let view = active?.webView, let window else { return }
         Task {
@@ -574,6 +585,8 @@ final class BrowserWindow: NSWindowController {
                 return
             }
             window.makeFirstResponder(view)
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if Passwords.openPanel() { return }
             let scale = view.pageZoom * view.magnification
             let x = CGFloat(spot[0].doubleValue) * scale, top = CGFloat(spot[1].doubleValue) * scale
             let point = view.convert(NSPoint(x: x, y: view.isFlipped ? top : view.bounds.height - top), to: nil)

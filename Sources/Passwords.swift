@@ -8,8 +8,12 @@ enum Passwords {
     private static let shared = #"""
     const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && !e.disabled && !e.readOnly && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true })); };
     const isPass = (e) => e.type === 'password' || /current-password/i.test(e.autocomplete || '');
+    // Een e-mailveld telt alleen mee als de pagina of het formulier over inloggen gaat, dus niet bij een nieuwsbrief.
+    const login = /(log|sign)[-_ ]?(in|on)\b|\binlog|aanmeld|account|auth|identity|\bsso\b|\bidp?\b|wachtwoord|password/i;
     const isUser = (e) => /^(text|email|tel|)$/.test(e.type) && (/username|webauthn/i.test(e.autocomplete || '')
-      || /(^|[^a-z])(user(name)?|login|email|e-mail|gebruiker(snaam)?|account)([^a-z]|$)/i.test([e.name, e.id].join(' ')) && !!(e.form && (e.form.querySelector('input[type=password]') || /login|log.?in|sign.?in|inlog|aanmeld|auth/i.test([e.form.action, e.form.id, e.form.className, location.pathname].join(' ')))));
+      || (e.type === 'email' || /(^|[^a-z])(user(name)?|login|e?-?mail(adres|address)?|gebruiker(snaam)?|identifier|account)([^a-z]|$)/i.test([e.name, e.id, e.placeholder].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2')))
+        && (!!e.form?.querySelector('input[type=password]') || login.test([location.host, location.pathname, document.title].join(' '))
+          || !!e.form && login.test([e.form.getAttribute('action'), e.form.id, e.form.className].join(' '))) && !/news|nieuwsbrief|subscribe|zoek|search/i.test([e.form?.getAttribute('action'), e.form?.id, e.form?.className, e.name].join(' ')));
     const fields = () => [...document.querySelectorAll('input')].filter((e) => (isPass(e) || isUser(e)) && seen(e));
     """#
 
@@ -19,6 +23,28 @@ enum Passwords {
     let last = null;
     const tell = () => { const now = fields().length > 0; if (now !== last) { last = now; webkit.messageHandlers.duneLogin.postMessage(now); } };
     tell(); addEventListener('load', tell); addEventListener('focusin', () => setTimeout(tell, 50)); setTimeout(tell, 1500); setTimeout(tell, 4000);
+
+    // Bij de eerste echte klik in een leeg inlogveld vraagt Dune macOS om Wachtwoorden te openen.
+    // Daarna niet meer vanzelf, zodat je ook gewoon kunt typen. Klikken door scripts tellen niet mee.
+    const asked = new WeakSet(), before = new WeakMap();
+    const ask = (e) => { if (asked.has(e) || e.value) return; asked.add(e); webkit.messageHandlers.duneLogin.postMessage('open'); };
+    const wanted = (e) => e instanceof HTMLInputElement && (isPass(e) || isUser(e)) && !/new-password/i.test(e.autocomplete || '');
+    addEventListener('click', (ev) => {
+      if (!ev.isTrusted) return;
+      const e = ev.composedPath()[0], field = e?.closest?.('label')?.control || e;
+      if (wanted(field)) ask(field);
+    }, true);
+    // Vult macOS de gebruikersnaam in één keer in, dan is het lege wachtwoordveld aan de beurt.
+    addEventListener('input', (ev) => {
+      const e = ev.composedPath()[0];
+      if (!ev.isTrusted || !(e instanceof HTMLInputElement)) return;
+      const grew = e.value.length - (before.get(e) || 0); before.set(e, e.value.length);
+      if (grew < 4 || !asked.has(e) || !isUser(e)) return;
+      setTimeout(() => {
+        const next = fields().find((f) => isPass(f) && !f.value && (!e.form || f.form === e.form));
+        if (next && !asked.has(next)) { next.focus(); ask(next); }
+      }, 500);
+    }, true);
     })();
     """#
 
@@ -33,6 +59,19 @@ enum Passwords {
     return [r.left + Math.min(24, r.width / 2) - (v ? v.offsetLeft : 0), r.top + r.height / 2 - (v ? v.offsetTop : 0)];
     """#
 
+    static var opensOnClick: Bool {
+        get { UserDefaults.standard.object(forKey: "wachtwoorden-bij-klik") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "wachtwoorden-bij-klik") }
+    }
+
+    /// Opent het Wachtwoorden-venster van macOS bij het veld met de cursor. Dit is de opdracht achter
+    /// Wijzig > AutoFill > Passwords. Apple documenteert hem niet, dus geef false als hij ontbreekt.
+    @MainActor static func openPanel() -> Bool {
+        let command = Selector(("_handleInsertFromPasswordsCommand:"))
+        guard NSApp.responds(to: command) else { return false }
+        return NSApp.sendAction(command, to: nil, from: nil)
+    }
+
     @MainActor static func openApp() {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appID) else { return }
         NSWorkspace.shared.open(url)
@@ -46,7 +85,8 @@ final class LoginWatcher: NSObject, WKScriptMessageHandler {
     init(tab: Tab) { self.tab = tab }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let found = message.body as? Bool else { return }
-        tab?.loginFieldFound(found)
+        guard message.frameInfo.isMainFrame else { return }
+        if message.body as? String == "open" { tab?.loginFieldClicked() }
+        else if let found = message.body as? Bool { tab?.loginFieldFound(found) }
     }
 }
