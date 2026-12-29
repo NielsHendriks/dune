@@ -233,7 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let text = sender.representedObject as? String, let url = URL(string: text) else { return }
         let window = currentWindow ?? mainWindow()
         window.window?.makeKeyAndOrderFront(nil)
-        if let tab = window.active { tab.load(url) } else { window.addTab(url, select: true) }
+        window.go(to: url)
     }
 
     @objc func showBookmarks(_ sender: Any?) {

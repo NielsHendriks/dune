@@ -505,7 +505,18 @@ final class BrowserWindow: NSWindowController {
         guard let active, let url = Address.resolve(addressField.stringValue, engine: Store.shared.engine) else { return }
         let typed = addressField.stringValue
         window?.makeFirstResponder(active.webView)
-        active.loadTyped(url, typed)
+        go(to: url, typed: typed)
+    }
+
+    /// Opent een adres in het huidige tabblad. Een vastgezet tabblad blijft op zijn eigen site; iets anders krijgt een nieuw tabblad.
+    func go(to url: URL, typed: String = "") {
+        if let active, active.isPinned, let own = active.pageURL, Address.shortHost(own.absoluteString) != Address.shortHost(url.absoluteString) {
+            addTab(url, select: true).rememberTyped(url, typed)
+        } else if let active {
+            active.loadTyped(url, typed)
+        } else {
+            addTab(url, select: true)
+        }
     }
 
     @objc func goBackPage(_ sender: Any?) { _ = active?.webView?.goBack() }
@@ -961,7 +972,7 @@ extension BrowserWindow: NSSearchFieldDelegate {
         let url = item.kind == .query ? Store.shared.engine.url(for: item.value) : URL(string: item.value)
         guard let url, let active else { return }
         window?.makeFirstResponder(active.webView)
-        active.load(url)
+        go(to: url)
     }
 
     private func suggest(for typed: String) {

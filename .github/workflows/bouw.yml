@@ -28,6 +28,16 @@ jobs:
           toets() { osascript -e 'tell application "Dune" to activate' -e "tell application \"System Events\" to $1" || true; sleep "${2:-2}"; }
           toets 'keystroke "l" using command down' 1; toets 'keystroke "wiki"' 3; foto zoek
           toets 'key code 125' 1; toets 'key code 36' 5; foto gekozen
+          toets 'keystroke "1" using command down' 3; toets 'keystroke "d" using {command down, shift down}' 1
+          toets 'keystroke "l" using command down' 1; toets 'keystroke "iana.org/about"' 1; toets 'key code 36' 8; foto vastgezet
+          python3 - "$sessie" <<'PY'
+          import json, sys
+          tabs = json.load(open(sys.argv[1]))["windows"][0]
+          print([(t["url"], t["isPinned"], t["isActive"]) for t in tabs])
+          pins = [t for t in tabs if t["isPinned"]]
+          assert len(pins) == 1 and "iana.org" not in pins[0]["url"], "vastgezet tabblad is weggegaan van zijn site"
+          assert any("iana.org" in t["url"] and not t["isPinned"] and t["isActive"] for t in tabs), "geen nieuw tabblad"
+          PY
           toets 'keystroke "y" using command down' 4; foto geschiedenis; toets 'keystroke "w" using command down'
           toets 'keystroke "l" using {command down, option down}' 3; foto downloads; toets 'key code 53'
           toets 'keystroke "e" using {command down, shift down}' 3; foto extensies; toets 'key code 53'

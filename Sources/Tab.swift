@@ -299,6 +299,10 @@ final class Tab: NSObject {
     /// Voor een adres zonder "https://" dat je zelf typte: lukt https niet, dan vraagt Dune of het zonder mag.
     func loadTyped(_ url: URL, _ text: String) {
         load(url)
+        rememberTyped(url, text)
+    }
+
+    func rememberTyped(_ url: URL, _ text: String) {
         guard webView != nil, url.scheme == "https", !text.lowercased().contains("://"), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
         parts.scheme = "http"
         upgradedFrom = parts.url
