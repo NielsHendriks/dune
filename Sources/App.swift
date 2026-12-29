@@ -296,6 +296,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private var isDefaultBrowser: Bool {
+        guard let link = URL(string: "https://example.com"), let app = NSWorkspace.shared.urlForApplication(toOpen: link) else { return false }
+        return Bundle(url: app)?.bundleIdentifier == Bundle.main.bundleIdentifier
+    }
+
+    /// macOS vraagt daarna zelf nog om je akkoord.
+    @objc func makeDefaultBrowser(_ sender: Any?) {
+        Task {
+            var problem: Error?
+            for scheme in ["http", "https"] where problem == nil && !isDefaultBrowser {
+                do { try await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: scheme) } catch { problem = error }
+            }
+            if isDefaultBrowser {
+                currentWindow?.showStatus("Dune is nu je standaardbrowser")
+            } else if problem != nil {
+                currentWindow?.showStatus("Niet gewijzigd. Het kan ook in Systeeminstellingen > Bureaublad en Dock")
+            }
+        }
+    }
+
     @objc func updateDune(_ sender: Any?) { Task { await Updater.shared.update() } }
 
     @objc func updateExtensions(_ sender: Any?) {
@@ -345,6 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenu = NSMenu(title: "Dune")
         add(appMenu, "Over Dune", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         add(appMenu, "Werk Dune bij…", #selector(updateDune(_:)), target: self)
+        add(appMenu, "Maak Dune je standaardbrowser…", #selector(makeDefaultBrowser(_:)), target: self)
         appMenu.addItem(.separator())
         add(claudeMenu, "Claude mag Dune bedienen", #selector(toggleControl(_:)), target: self)
         add(claudeMenu, "Voeg Dune toe aan de Claude-app…", #selector(connectClaudeApp(_:)), target: self)
@@ -471,6 +492,11 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(togglePasswordClick(_:)): item.state = Passwords.opensOnClick ? .on : .off
         case #selector(toggleControl(_:)): item.state = ClaudeControl.shared.isEnabled ? .on : .off
         case #selector(forgetClaudeSites(_:)): return ClaudeControl.shared.hasSites
+        case #selector(makeDefaultBrowser(_:)):
+            let isDefault = isDefaultBrowser
+            item.title = isDefault ? "Dune is je standaardbrowser" : "Maak Dune je standaardbrowser…"
+            item.state = isDefault ? .on : .off
+            return !isDefault
         case #selector(toggleSuggestions(_:)): item.state = Store.shared.asksEngine ? .on : .off
         case #selector(toggleSafariBookmarks(_:)): item.state = Store.shared.showsSafariBookmarks ? .on : .off
         case #selector(toggleSleep(_:)): item.state = Store.shared.sleepsTabs ? .on : .off
